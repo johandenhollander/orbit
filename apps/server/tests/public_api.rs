@@ -419,6 +419,7 @@ async fn read_endpoints_return_public_fields_of_approved_projects_only() {
             "priority",
             "project_id",
             "recurrence",
+            "sla",
             "status_id",
             "title",
             "updated_at",

@@ -28,6 +28,7 @@ import {
 import { DuplicateBanner, RelationsSection, SubIssuesSection } from '../../../components/tasks/sections'
 import { Sheet, useSheet } from '../../../components/tasks/Sheet'
 import { TaskFieldSheet, useProjectTaskFields, useSetTaskFieldValue, useTaskFieldValues } from '../../../components/tasks/TaskFields'
+import { SlaTimers } from '../../../components/tasks/Sla'
 import { TaskPulls } from '../../../components/tasks/TaskPulls'
 import { TimeEntryCard, TimeEntryForm } from '../../../components/tasks/TimeTracking'
 import { formatDuration } from '@orbit/api/duration'
@@ -479,6 +480,11 @@ export default function TaskScreen() {
                 </Chip>
               </View>
             </PropertyGroup>
+            {current.sla ? (
+              <PropertyGroup title="SLA">
+                <SlaTimers sla={current.sla} />
+              </PropertyGroup>
+            ) : null}
             <PropertyGroup title="Repeat">
               <View className="-ml-2 flex-row">
                 <Chip label="Repeat" onPress={() => sheets.open({ kind: 'repeat' })}>

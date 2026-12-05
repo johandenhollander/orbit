@@ -28,8 +28,9 @@ use crate::repositories::task_recurrences::TaskRecurrence;
 use crate::repositories::task_relations::{NewTaskRelationType, TaskRelationRecord};
 use crate::repositories::tasks::{
     CommentContent, CreateTask, CycleChanges, CycleMoveOutcome, CycleRecord, MilestoneChanges,
-    MilestoneRecord, NotificationRecord, Page, ProjectAutomationPatch, SortOrder, TaskChanges,
-    TaskError, TaskFilter, TaskRecord, TaskRepository, TaskSort, TaskUpdate, normalize_project_key,
+    MilestoneRecord, NotificationRecord, Page, ProjectAutomationPatch, ProjectSla, SortOrder,
+    TaskChanges, TaskError, TaskFilter, TaskRecord, TaskRepository, TaskSort, TaskUpdate,
+    normalize_project_key,
 };
 use crate::repositories::time_entries::{
     NewTimeEntry, TaskTimeEntries, TimeEntryChanges, TimeEntryRecord,
@@ -145,6 +146,10 @@ pub fn task_router(state: TaskState) -> Router {
         .route(
             "/api/v1/workspaces/{workspace_id}/projects/{project_id}/statuses/{status_id}",
             patch(update_status).delete(delete_status),
+        )
+        .route(
+            "/api/v1/workspaces/{workspace_id}/projects/{project_id}/sla",
+            get(get_project_sla).put(set_project_sla),
         )
         .route(
             "/api/v1/workspaces/{workspace_id}/projects/{project_id}/milestones",
@@ -703,6 +708,9 @@ struct StatusBody {
     color: String,
     category: String,
     position: Option<i64>,
+    /// "Waiting on customer": tasks in this status pause their SLA timers.
+    #[serde(default)]
+    pauses_sla: bool,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -715,6 +723,9 @@ struct StatusUpdateBody {
     color: String,
     category: String,
     position: i64,
+    /// Absent keeps the flag.
+    #[serde(default)]
+    pauses_sla: Option<bool>,
     expected_version: u64,
 }
 
@@ -814,6 +825,7 @@ async fn create_status(
             color,
             category,
             body.position,
+            body.pauses_sla,
             request_id_value(request_id.as_ref()),
             TimestampMillis::now(),
         )
@@ -864,6 +876,7 @@ async fn update_status(
             color,
             category,
             body.position,
+            body.pauses_sla,
             body.expected_version,
             request_id_value(request_id.as_ref()),
             TimestampMillis::now(),
@@ -932,6 +945,54 @@ async fn reorder_statuses(
                 next_cursor: None,
             })
         })
+        .map_err(|error| task_problem(error, instance, request_id.as_ref()))
+}
+
+#[utoipa::path(get, path = "/api/v1/workspaces/{workspace_id}/projects/{project_id}/sla", params(("workspace_id" = String, Path), ("project_id" = String, Path)), responses((status = 200, body = ProjectSla)))]
+async fn get_project_sla(
+    State(state): State<TaskState>,
+    Path((workspace, project)): Path<(String, String)>,
+    headers: HeaderMap,
+    request_id: Option<Extension<RequestId>>,
+) -> Result<Json<ProjectSla>, ApiError> {
+    let instance = format!("/api/v1/workspaces/{workspace}/projects/{project}/sla");
+    let (workspace_id, actor_id) =
+        scope(&state, &headers, &workspace, &instance, request_id.as_ref()).await?;
+    let project_id = parse_id(&project, &instance, request_id.as_ref())?;
+    state
+        .tasks
+        .project_sla(workspace_id, project_id, actor_id)
+        .await
+        .map(Json)
+        .map_err(|error| task_problem(error, instance, request_id.as_ref()))
+}
+
+/// Replaces the project's SLA policy; an empty `targets` list removes it. Needs the right to
+/// manage the project.
+#[utoipa::path(put, path = "/api/v1/workspaces/{workspace_id}/projects/{project_id}/sla", params(("workspace_id" = String, Path), ("project_id" = String, Path)), request_body = ProjectSla, responses((status = 200, body = ProjectSla)))]
+async fn set_project_sla(
+    State(state): State<TaskState>,
+    Path((workspace, project)): Path<(String, String)>,
+    headers: HeaderMap,
+    request_id: Option<Extension<RequestId>>,
+    ApiJson(body): ApiJson<ProjectSla>,
+) -> Result<Json<ProjectSla>, ApiError> {
+    let instance = format!("/api/v1/workspaces/{workspace}/projects/{project}/sla");
+    let (workspace_id, actor_id) =
+        scope(&state, &headers, &workspace, &instance, request_id.as_ref()).await?;
+    let project_id = parse_id(&project, &instance, request_id.as_ref())?;
+    state
+        .tasks
+        .set_project_sla(
+            workspace_id,
+            project_id,
+            actor_id,
+            body.targets,
+            request_id_value(request_id.as_ref()),
+            TimestampMillis::now(),
+        )
+        .await
+        .map(Json)
         .map_err(|error| task_problem(error, instance, request_id.as_ref()))
 }
 

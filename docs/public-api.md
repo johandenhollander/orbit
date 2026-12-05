@@ -199,8 +199,9 @@ curl -sS -X POST "$ORBIT_WS/projects" -H "Authorization: Bearer $ORBIT_TOKEN" \
 project, or 409 when the project changed after you read it. The key does not change.
 
 `GET /workspaces/{workspace_id}/projects/{project_id}/statuses?cursor&limit`. Scope: `tasks:read`. Item:
-`{id, project_id, name, description, color, category, position, version}`.
-`category` is `unstarted`, `started`, `completed`, `cancelled` or `duplicate`.
+`{id, project_id, name, description, color, category, position, pauses_sla, version}`.
+`category` is `unstarted`, `started`, `completed`, `cancelled` or `duplicate`. `pauses_sla` marks a
+"waiting on customer" status: while a task is in it, its SLA timers stand still.
 
 ```bash
 curl -sS "$ORBIT_WS/projects/$PROJECT_ID/statuses" \
@@ -208,14 +209,15 @@ curl -sS "$ORBIT_WS/projects/$PROJECT_ID/statuses" \
 ```
 
 `POST /workspaces/{workspace_id}/projects/{project_id}/statuses`. Scope: `tasks:write`. Body:
-`{name, category, color?, description?, position?}`. `category` is `unstarted`, `started`,
+`{name, category, color?, description?, position?, pauses_sla?}`. `category` is `unstarted`, `started`,
 `completed` or `cancelled`: tasks in a `completed` or `cancelled` status are done. Orbit makes
 the `duplicate` status itself. Without `color`, the status gets the color of its category.
 Without `position`, it goes after the last status. Answers 201 with the status.
 
 `PATCH /workspaces/{workspace_id}/projects/{project_id}/statuses/{status_id}`. Scope:
-`tasks:write`. Body: `{expected_version, name?, category?, color?, description?, position?}`. A
-missing field keeps its value. The Duplicate status cannot change its category, and no other
+`tasks:write`. Body: `{expected_version, name?, category?, color?, description?, position?,
+pauses_sla?}`. A missing field keeps its value. Changing `pauses_sla` or the category pauses,
+resumes, meets or reopens the SLA timers of the tasks in the status at once. The Duplicate status cannot change its category, and no other
 status can become `duplicate` (400). Answers 200 with the status, or 409 after a change.
 
 `DELETE /workspaces/{workspace_id}/projects/{project_id}/statuses/{status_id}?expected_version=…`.
@@ -306,6 +308,23 @@ curl -sS "$ORBIT_WS/projects/$PROJECT_ID/cycles" \
   -H "Authorization: Bearer $ORBIT_TOKEN"
 ```
 
+`GET /workspaces/{workspace_id}/projects/{project_id}/sla`. Scope: `tasks:read`. The project's
+SLA policy: `{targets: [{priority, first_response_minutes, resolution_minutes}]}`, most urgent
+first. `priority` is `urgent`, `high`, `medium` or `low`; a target is 1 to 527,040 minutes, or
+`null` for no timer. An empty list means the project has no SLA.
+
+`PUT /workspaces/{workspace_id}/projects/{project_id}/sla`. Scope: `tasks:write`. Body: the same
+object; it replaces the policy, and `{"targets": []}` removes it. Each priority at most once (422
+otherwise). The token's creator must be allowed to manage the project (403 otherwise). New targets
+apply to tasks created afterwards, and to an open task at its next priority change or project
+move: due times that tasks already have do not move. Answers 200 with the policy.
+
+```bash
+curl -sS -X PUT "$ORBIT_WS/projects/$PROJECT_ID/sla" \
+  -H "Authorization: Bearer $ORBIT_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"targets":[{"priority":"urgent","first_response_minutes":30,"resolution_minutes":240}]}'
+```
+
 `GET /workspaces/{workspace_id}/members?cursor&limit`. Scope: `tasks:read`. The
 workspace members, to find assignee IDs. Item: `{user_id, display_name}`. The
 API does not show email addresses or roles.
@@ -364,6 +383,7 @@ A task:
   "milestone_id": null, "cycle_id": null, "estimate": 3,
   "created_at": "…", "updated_at": "…", "completed_at": null,
   "creator_id": "…", "creator_service_account": null, "external_id": null,
+  "sla": null,
   "version": 4503599627370495,
   "parent_task_id": null,
   "identifier": "ENG-12",
@@ -381,6 +401,27 @@ and `null` otherwise.
 
 `priority` is `none`, `low`, `medium`, `high` or `urgent`. `estimate` is a number of points from
 0 to 1000, or `null`.
+
+`sla` holds the task's SLA timers when its project has an SLA policy with a target for its
+priority, and is `null` otherwise:
+
+```json
+"sla": {
+  "paused": false,
+  "first_response": { "target_minutes": 30, "due_at": "…", "met_at": null, "breached_at": null, "state": "at_risk" },
+  "resolution": { "target_minutes": 240, "due_at": "…", "met_at": null, "breached_at": null, "state": "running" }
+}
+```
+
+A timer without a target is `null`. `due_at` is the creation time plus the target plus the time the
+task spent in statuses with `pauses_sla`. The first response is met by the first comment of a
+workspace member who is not a guest and not the task's creator (comments of imports and service
+accounts do not count), or by the resolution when no one answered first; the resolution when the
+task enters a `completed`, `cancelled` or `duplicate` status, and a reopen clears it (not the first
+response). A timer met while the task is paused counts the pause. `breached_at` stays once set, also after a reopen or a
+priority change. `state` is `met` (met on time, pauses counted), `breached`, `paused`, `at_risk` (80 % of the
+target passed) or `running`. Met within the target: `met_at` set and `breached_at` `null`. Tasks
+created by an import get no timers.
 
 `GET /workspaces/{workspace_id}/tasks`. Scope: `tasks:read`. Tasks in the approved projects, newest first,
 including completed tasks and sub-issues. Optional parameters: `project_id`,
@@ -1283,7 +1324,7 @@ token for one project does not clear the creator's other unread items.
 
 | Method and path | Scope | Result |
 | --- | --- | --- |
-| `GET /notifications?unread&cursor&limit` | `tasks:read` | Newest first: `{id, kind, actor_user_id, task_id, comment_id, page_id, chat_conversation_id, …, read_at, created_at}` and `next_cursor`. A page can hold fewer than `limit` items before the last one. |
+| `GET /notifications?unread&cursor&limit` | `tasks:read` | Newest first: `{id, kind, actor_user_id, task_id, comment_id, page_id, chat_conversation_id, …, sla_timer, read_at, created_at}` and `next_cursor`. `sla_warning` and `sla_breached` are SLA notices about a task; `sla_timer` names the timer (`first_response` or `resolution`) and `actor_user_id` is the recipient. A page can hold fewer than `limit` items before the last one. |
 | `POST /notifications/{notification_id}/read` | `tasks:write` | The notification; an already read one keeps its `read_at`. |
 | `POST /notifications/read-all` | `tasks:write` | `{updated}`. At most 5,000 per call. |
 

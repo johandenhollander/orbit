@@ -1,4 +1,4 @@
-import { Check, Import } from 'reicon-react'
+import { Check, Import, Timer } from 'reicon-react'
 import type { NotificationRecord } from '@orbit/api/generated/types.gen'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
@@ -6,7 +6,7 @@ import { Tip } from '@/components/common/Tip'
 import { ProfileTrigger } from '@/components/common/ProfileTrigger'
 import { relativeTime } from '@/lib/format'
 import { ProviderMark } from '@/components/common/icons/ProviderMark'
-import { notificationCopy, notificationLine, notificationTaskStatus } from '@/features/inbox/api'
+import { isSlaNotice, notificationCopy, notificationLine, notificationTaskStatus } from '@/features/inbox/api'
 import { TaskStatusIcon } from '@/features/tasks/components/TaskStatusIcon'
 import type { useNotificationRows } from '@/features/inbox/useNotificationRows'
 
@@ -62,6 +62,11 @@ export function NotificationRow({ notification, rows, onOpen }: { notification: 
       {notification.import_id ? (
         <span aria-hidden="true" className="pointer-events-none absolute top-1/2 left-[30px] flex size-7 -translate-y-1/2 items-center justify-center rounded-full bg-muted">
           <Import className="size-4 text-muted-foreground" />
+        </span>
+      ) : isSlaNotice(notification) ? (
+        // Orbit itself sends SLA notices: a timer, not the reader's own avatar; red once the target is missed
+        <span aria-hidden="true" data-slot="notification-sla" className="pointer-events-none absolute top-1/2 left-[30px] flex size-7 -translate-y-1/2 items-center justify-center rounded-full bg-muted">
+          <Timer className={notification.kind === 'sla_breached' ? 'size-4 text-destructive' : 'size-4 text-amber-600 dark:text-amber-400'} />
         </span>
       ) : notification.kind.startsWith('github_') && notification.actor_user_id === notification.recipient_user_id ? (
         // who acted on GitHub has no Orbit account: the GitHub mark, not the reader's own avatar

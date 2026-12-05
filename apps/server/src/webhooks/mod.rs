@@ -30,6 +30,12 @@ pub enum WebhookEventType {
     TaskUpdated,
     #[serde(rename = "task.deleted")]
     TaskDeleted,
+    /// 80 % of an SLA target passed and the timer is not met yet.
+    #[serde(rename = "task.sla_warning")]
+    TaskSlaWarning,
+    /// An SLA timer's deadline passed without the target being met.
+    #[serde(rename = "task.sla_breached")]
+    TaskSlaBreached,
 }
 
 impl WebhookEventType {
@@ -38,6 +44,8 @@ impl WebhookEventType {
             Self::TaskCreated => "task.created",
             Self::TaskUpdated => "task.updated",
             Self::TaskDeleted => "task.deleted",
+            Self::TaskSlaWarning => "task.sla_warning",
+            Self::TaskSlaBreached => "task.sla_breached",
         }
     }
 }
@@ -48,13 +56,17 @@ enum Changes {
     Recorded,
     /// One field, marked `true`; its old and new values may name tasks of other projects.
     Field(&'static str),
+    /// No changes: the SLA timer (`timer`, `due_at`) of the audit metadata, as `data.sla`.
+    Sla,
 }
 
 /// The one map from a task audit action to the event it sends. Actions not listed send nothing:
 /// a purge (the task is gone; `task.deleted` was sent when it went to the trash), relation
 /// changes, reorders, and the summary row of a bulk update (each task has its own row).
 fn task_event(action: &str) -> Option<(WebhookEventType, Changes)> {
-    use WebhookEventType::{TaskCreated, TaskDeleted, TaskUpdated};
+    use WebhookEventType::{
+        TaskCreated, TaskDeleted, TaskSlaBreached, TaskSlaWarning, TaskUpdated,
+    };
     Some(match action {
         "task.created" => (TaskCreated, Changes::Recorded),
         "task.updated" => (TaskUpdated, Changes::Recorded),
@@ -65,6 +77,8 @@ fn task_event(action: &str) -> Option<(WebhookEventType, Changes)> {
             (TaskUpdated, Changes::Field("duplicate_of"))
         }
         "task.deleted" => (TaskDeleted, Changes::Recorded),
+        "task.sla_warning" => (TaskSlaWarning, Changes::Sla),
+        "task.sla_breached" => (TaskSlaBreached, Changes::Sla),
         _ => return None,
     })
 }
@@ -174,7 +188,7 @@ pub(crate) async fn capture(
             .pointer("/changes/project/from")
             .and_then(Value::as_str)
             .and_then(|id| id.parse::<Id>().ok()),
-        Changes::Field(_) => None,
+        Changes::Field(_) | Changes::Sla => None,
     };
     let rows = sqlx::query(
         "SELECT webhook_subscriptions.id, webhook_subscriptions.event_types, \
@@ -232,12 +246,19 @@ pub(crate) async fn capture(
     }
 
     let event_id = Id::new_v7();
+    let sla = matches!(changes, Changes::Sla).then(|| {
+        json!({
+            "timer": metadata.get("timer").cloned().unwrap_or(Value::Null),
+            "due_at": metadata.get("due_at").cloned().unwrap_or(Value::Null),
+        })
+    });
     let changes = match changes {
         Changes::Recorded => metadata
             .get("changes")
             .cloned()
             .unwrap_or_else(|| json!({})),
         Changes::Field(field) => json!({ field: true }),
+        Changes::Sla => json!({}),
     };
     let project_id = task.project_id;
     let identifier = format!("{project_key}-{}", task.number);
@@ -278,6 +299,14 @@ pub(crate) async fn capture(
                     "version": version,
                     "deleted_at": task.deleted_at,
                 },
+            }),
+            (
+                WebhookEventType::TaskSlaWarning | WebhookEventType::TaskSlaBreached,
+                Scope::Task { parent_visible, .. },
+            ) => json!({
+                "project_id": project_id,
+                "task": event_task(&task, &identifier, *parent_visible),
+                "sla": sla,
             }),
             (
                 WebhookEventType::TaskCreated | WebhookEventType::TaskUpdated,

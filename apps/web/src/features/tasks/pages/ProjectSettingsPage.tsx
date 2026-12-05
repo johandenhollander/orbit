@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useNavigate, useParams } from 'react-router'
 import { ArrowLeft, Check, ChevronRight, Lock, UserAdd, MoreH as MoreHorizontal, Edit as Pencil, Add as Plus, TaskSquare as SquareCheck, Trash as Trash2 } from 'reicon-react'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Tip } from '@/components/common/Tip'
 import { Input } from '@/components/ui/input'
@@ -19,6 +20,7 @@ import { ProjectCyclesCard } from '@/features/tasks/components/ProjectCyclesCard
 import { ProjectDocsCard } from '@/features/tasks/components/ProjectDocsCard'
 import { ProjectMilestonesCard } from '@/features/tasks/components/ProjectMilestonesCard'
 import { ProjectFieldsCard } from '@/features/tasks/components/ProjectFieldsCard'
+import { ProjectSlaCard } from '@/features/tasks/components/ProjectSlaCard'
 import { TaskStatusIcon } from '@/features/tasks/components/TaskStatusIcon'
 import { CATEGORY_LABEL, CATEGORY_ORDER, PROJECT_COLORS, STATUS_COLORS, defaultStatusOf, projectStatuses } from '@/features/tasks/taskMeta'
 import { useWorkspace } from '@/features/workspaces/workspaceContext'
@@ -46,7 +48,7 @@ import { useIsPhone } from '@/features/chat/pages/useChatViewport'
 import { projectSettingsGroups, projectSettingsItem, projectSettingsPath, type ProjectSettingsSection } from '@/features/tasks/projectSettingsNav'
 
 /** The sections the server changes only for holders of `projects.manage`; milestones, cycles, docs and GitHub stay open. */
-const MANAGED_SECTIONS: ReadonlySet<ProjectSettingsSection> = new Set(['general', 'access', 'statuses', 'labels', 'fields', 'sub-issues', 'danger-zone'])
+const MANAGED_SECTIONS: ReadonlySet<ProjectSettingsSection> = new Set(['general', 'access', 'statuses', 'labels', 'fields', 'sub-issues', 'sla', 'danger-zone'])
 
 
 type Editor = { mode: 'new'; category: StatusCategory } | { mode: 'edit'; statusId: string }
@@ -79,6 +81,7 @@ export function ProjectSettingsPage() {
   const [dropAt, setDropAt] = useState<{ id: string; position: 'before' | 'after' } | null>(null)
   const [generalPending, setGeneralPending] = useState<PendingProjectSave | null>(null)
   const [githubPending, setGithubPending] = useState<PendingProjectSave | null>(null)
+  const [slaPending, setSlaPending] = useState<PendingProjectSave | null>(null)
 
   const tasks = tasksQuery.data?.pages.flatMap((page) => page.items) ?? []
   const statuses = project ? projectStatuses(statusQuery.data ?? [], project.id) : []
@@ -224,6 +227,7 @@ export function ProjectSettingsPage() {
                                 <span className="text-sm font-medium text-foreground">
                                   {status.name}
                                   {status.id === defaultStatus?.id ? <span className="font-normal text-muted-foreground"> · Default</span> : null}
+                                  {status.pausesSla ? <Badge variant="secondary" className="ml-1.5 align-[1px]">Pauses SLA</Badge> : null}
                                   {status.category === 'duplicate' ? (
                                     <Tooltip>
                                       <TooltipTrigger render={<span role="img" aria-label="System status" tabIndex={0} className="ml-1.5 inline-flex align-[-1px] text-muted-foreground/70" />}>
@@ -310,6 +314,8 @@ export function ProjectSettingsPage() {
 
               {section === 'sub-issues' ? <SubIssueSettingsCard project={project} readOnly={!canManage} /> : null}
 
+              {section === 'sla' ? <ProjectSlaCard projectId={project.id} statuses={statuses} readOnly={!canManage} onPendingChange={setSlaPending} /> : null}
+
               {section === 'danger-zone' ? (
               <SettingsCard title="Danger zone" description="Deleting a project moves the project and all of its tasks to trash.">
                 <Button variant="destructive" disabled={!canManage} onClick={() => setConfirmDelete(true)}>
@@ -323,10 +329,10 @@ export function ProjectSettingsPage() {
             </div>
           </div>
         )}
-        {generalPending || githubPending ? <UnsavedBar
-          onReset={() => { generalPending?.reset(); githubPending?.reset() }}
-          onSave={() => { generalPending?.save(); githubPending?.save() }}
-          saving={generalPending?.saving || githubPending?.saving}
+        {generalPending || githubPending || slaPending ? <UnsavedBar
+          onReset={() => { generalPending?.reset(); githubPending?.reset(); slaPending?.reset() }}
+          onSave={() => { generalPending?.save(); githubPending?.save(); slaPending?.save() }}
+          saving={generalPending?.saving || githubPending?.saving || slaPending?.saving}
         /> : null}
       </Pane>
 
@@ -705,19 +711,20 @@ function StatusEditor({
   category: StatusCategory
   initial?: TaskStatusDef
   onCancel: () => void
-  onSave: (values: { name: string; description: string; color: string }) => void
+  onSave: (values: { name: string; description: string; color: string; pauses_sla: boolean }) => void
 }) {
   const [name, setName] = useState(initial?.name ?? '')
   const [description, setDescription] = useState(initial?.description ?? '')
   const [color, setColor] = useState(initial?.color ?? STATUS_COLORS[0])
+  const [pausesSla, setPausesSla] = useState(initial?.pausesSla ?? false)
   const canSave = name.trim().length > 0
 
   return (
     <form
-      className="flex items-center gap-2.5 px-1 py-2.5"
+      className="flex flex-wrap items-center gap-2.5 px-1 py-2.5"
       onSubmit={(e) => {
         e.preventDefault()
-        if (canSave) onSave({ name: name.trim(), description: description.trim(), color })
+        if (canSave) onSave({ name: name.trim(), description: description.trim(), color, pauses_sla: pausesSla })
       }}
     >
       <Popover>
@@ -767,6 +774,11 @@ function StatusEditor({
           if (e.key === 'Escape') onCancel()
         }}
       />
+      <span className="inline-flex shrink-0 items-center gap-1.5 text-[0.8125rem] text-muted-foreground">
+        <Switch size="sm" aria-label="Pauses SLA" checked={pausesSla} onCheckedChange={(checked: boolean) => setPausesSla(checked)} />
+        Pauses SLA
+        <InfoTip text="Waiting on customer: open SLA timers stand still while a task is in this status." />
+      </span>
       <Button type="button" variant="ghost" onClick={onCancel}>
         Cancel
       </Button>

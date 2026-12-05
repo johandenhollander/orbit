@@ -1,4 +1,5 @@
-import { Calendar, CheckSquare, Diamonds, RefreshCircle, Repeat, Triangle } from 'reicon-react'
+import { Calendar, CheckSquare, Diamonds, RefreshCircle, Repeat, Timer, Triangle } from 'reicon-react'
+import { SLA_TIMER_LABELS, slaChip, slaTone } from '@orbit/api/sla'
 import { cn } from 'cn'
 import type { TaskField } from '@orbit/api/generated/types.gen'
 import { FIELD_KIND_ICON, fieldValueText, selectedOptions } from '@/features/tasks/fieldsLib'
@@ -6,7 +7,9 @@ import { LabelPill } from './TaskLabels'
 import type { Cycle, Milestone, Project, Task, TaskStatusDef } from '@/features/tasks/api/models'
 import { cycleName, estimateLabel, estimateShortLabel, isMilestoneLate } from '@/features/tasks/planningLib'
 import { isOverdue } from '@/features/tasks/timeline/timelineLib'
-import { fullDate, shortDate } from '@/lib/format'
+import { fullDate, shortDate, timeOfDay } from '@/lib/format'
+import { useMinute } from '@/lib/useMinute'
+import { SLA_TONE_CLASS } from '@/features/tasks/slaLib'
 import { ProjectMark } from '@/components/common/ProjectMark'
 
 /**
@@ -24,6 +27,36 @@ export function DueDateChip({ task, status, className }: { task: Task; status: T
     >
       {task.recurrence ? <Repeat aria-hidden className="size-[1.1em]" /> : <Calendar aria-hidden className="size-[1.1em]" />}
       {shortDate(task.dueAt)}
+    </span>
+  )
+}
+
+/**
+ * The SLA timer that is due first, as a countdown (`25m left`, `Breached 1h ago`, `Paused`): amber at risk,
+ * destructive when breached. Nothing when the task has no open timer. Refreshes each minute.
+ */
+export function SlaChip({ task, className }: { task: Pick<Task, 'sla'>; className?: string }) {
+  if (!task.sla) return null
+  return <SlaChipInner sla={task.sla} className={className} />
+}
+
+function SlaChipInner({ sla, className }: { sla: NonNullable<Task['sla']>; className?: string }) {
+  const now = useMinute()
+  const chip = slaChip(sla, now)
+  if (!chip) return null
+  const timer = chip.kind === 'first_response' ? sla.first_response : sla.resolution
+  const name = SLA_TIMER_LABELS[chip.kind]
+  const due = timer ? ` · due ${fullDate(timer.due_at)}, ${timeOfDay(timer.due_at)}` : ''
+  return (
+    <span
+      data-property="sla"
+      data-state={chip.state}
+      title={`${name} SLA: ${chip.label}${due}`}
+      aria-label={`${name} SLA: ${chip.label}`}
+      className={cn('inline-flex shrink-0 items-center gap-1 whitespace-nowrap tabular-nums', SLA_TONE_CLASS[slaTone(chip.state)], className)}
+    >
+      <Timer aria-hidden className="size-[1.1em]" />
+      {chip.label}
     </span>
   )
 }

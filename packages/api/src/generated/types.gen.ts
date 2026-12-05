@@ -4500,8 +4500,8 @@ export type ListPublicNotification = {
         /**
          * `task_assigned`, `comment_mentioned` (task comment), `description_mentioned` (task
          * description), `page_comment_mentioned`, `page_mentioned` (a doc), `chat_mentioned`,
-         * `chat_reported`, `import_finished`, `github_review_requested`, `github_review` or
-         * `github_merged`.
+         * `chat_reported`, `import_finished`, `github_review_requested`, `github_review`,
+         * `github_merged`, `sla_warning` (80 % of a task's SLA target passed) or `sla_breached`.
          */
         kind: string;
         page_comment_id: string | null;
@@ -4514,6 +4514,10 @@ export type ListPublicNotification = {
          * `null` while unread.
          */
         read_at: string | null;
+        /**
+         * `first_response` or `resolution` for `sla_warning` and `sla_breached`.
+         */
+        sla_timer: string | null;
         task_id: string | null;
     }>;
     /**
@@ -4559,6 +4563,10 @@ export type ListPublicStatus = {
         description: string;
         id: string;
         name: string;
+        /**
+         * "Waiting on customer": tasks in this status pause their SLA timers.
+         */
+        pauses_sla: boolean;
         position: number;
         project_id: string;
         version: number;
@@ -4619,6 +4627,7 @@ export type ListPublicTask = {
         priority: string;
         project_id: string;
         recurrence: null | TaskRecurrence;
+        sla: null | TaskSla;
         status_id: string;
         title: string;
         updated_at: string;
@@ -6546,7 +6555,7 @@ export type NotificationRecord = {
      * description), `page_comment_mentioned`, `page_mentioned` (an @mention in a page body) or
      * `chat_mentioned` (a chat message), `import_finished` (a long import ended), `chat_reported` (a member
      * reported a chat message), or a GitHub pull request notice: `github_review_requested`, `github_review`,
-     * `github_merged`.
+     * `github_merged`, or an SLA notice about the task: `sla_warning`, `sla_breached`.
      */
     kind: string;
     /**
@@ -6562,6 +6571,11 @@ export type NotificationRecord = {
     page_thread_id?: string | null;
     read_at?: string | null;
     recipient_user_id: string;
+    /**
+     * The timer of an `sla_warning` (80 % of the target passed) or `sla_breached` notification:
+     * `first_response` or `resolution`.
+     */
+    sla_timer?: string | null;
     /**
      * Set for task notifications.
      */
@@ -7737,7 +7751,7 @@ export type PageNotificationRecord = {
          * description), `page_comment_mentioned`, `page_mentioned` (an @mention in a page body) or
          * `chat_mentioned` (a chat message), `import_finished` (a long import ended), `chat_reported` (a member
          * reported a chat message), or a GitHub pull request notice: `github_review_requested`, `github_review`,
-         * `github_merged`.
+         * `github_merged`, or an SLA notice about the task: `sla_warning`, `sla_breached`.
          */
         kind: string;
         /**
@@ -7753,6 +7767,11 @@ export type PageNotificationRecord = {
         page_thread_id?: string | null;
         read_at?: string | null;
         recipient_user_id: string;
+        /**
+         * The timer of an `sla_warning` (80 % of the target passed) or `sla_breached` notification:
+         * `first_response` or `resolution`.
+         */
+        sla_timer?: string | null;
         /**
          * Set for task notifications.
          */
@@ -7809,6 +7828,10 @@ export type PageStatusRecord = {
         description: string;
         id: string;
         name: string;
+        /**
+         * "Waiting on customer": while a task is in this status, its SLA timers stand still.
+         */
+        pauses_sla: boolean;
         position: number;
         project_id: string;
         version: number;
@@ -7993,6 +8016,7 @@ export type PageTaskRecord = {
         priority: string;
         project_id: string;
         recurrence: null | TaskRecurrence;
+        sla: null | TaskSla;
         source_url?: string | null;
         status_id: string;
         /**
@@ -8262,6 +8286,34 @@ export type ProjectRecord = {
     updated_at: string;
     version: number;
     workspace_id: string;
+};
+
+/**
+ * A project's SLA policy. An empty list means the project has no SLA.
+ */
+export type ProjectSla = {
+    /**
+     * The priorities with a target, most urgent first. A priority without a target is left out.
+     */
+    targets: Array<ProjectSlaTarget>;
+};
+
+/**
+ * One priority of a project's SLA policy.
+ */
+export type ProjectSlaTarget = {
+    /**
+     * Minutes until the first response (1 to 527,040); `null` for no first-response timer.
+     */
+    first_response_minutes: number | null;
+    /**
+     * `urgent`, `high`, `medium` or `low`; each at most once.
+     */
+    priority: string;
+    /**
+     * Minutes until the resolution (1 to 527,040); `null` for no resolution timer.
+     */
+    resolution_minutes: number | null;
 };
 
 export type ProjectTaskFieldsBody = {
@@ -8807,6 +8859,10 @@ export type PublicCreateStatusBody = {
      * 1 to 200 characters.
      */
     name: string;
+    /**
+     * "Waiting on customer": tasks in this status pause their SLA timers. Default `false`.
+     */
+    pauses_sla?: boolean | null;
     /**
      * The place in the board order (0 is first); after the last status when unset.
      */
@@ -9783,8 +9839,8 @@ export type PublicNotification = {
     /**
      * `task_assigned`, `comment_mentioned` (task comment), `description_mentioned` (task
      * description), `page_comment_mentioned`, `page_mentioned` (a doc), `chat_mentioned`,
-     * `chat_reported`, `import_finished`, `github_review_requested`, `github_review` or
-     * `github_merged`.
+     * `chat_reported`, `import_finished`, `github_review_requested`, `github_review`,
+     * `github_merged`, `sla_warning` (80 % of a task's SLA target passed) or `sla_breached`.
      */
     kind: string;
     page_comment_id: string | null;
@@ -9797,6 +9853,10 @@ export type PublicNotification = {
      * `null` while unread.
      */
     read_at: string | null;
+    /**
+     * `first_response` or `resolution` for `sla_warning` and `sla_breached`.
+     */
+    sla_timer: string | null;
     task_id: string | null;
 };
 
@@ -9997,6 +10057,10 @@ export type PublicStatus = {
     description: string;
     id: string;
     name: string;
+    /**
+     * "Waiting on customer": tasks in this status pause their SLA timers.
+     */
+    pauses_sla: boolean;
     position: number;
     project_id: string;
     version: number;
@@ -10051,6 +10115,7 @@ export type PublicTask = {
     priority: string;
     project_id: string;
     recurrence: null | TaskRecurrence;
+    sla: null | TaskSla;
     status_id: string;
     title: string;
     updated_at: string;
@@ -10492,6 +10557,10 @@ export type PublicUpdateStatusBody = {
      * 1 to 200 characters.
      */
     name?: string | null;
+    /**
+     * Tasks in this status pause their SLA timers.
+     */
+    pauses_sla?: boolean | null;
     position?: number | null;
 };
 
@@ -11554,6 +11623,10 @@ export type StatusBody = {
     color: string;
     description?: string;
     name: string;
+    /**
+     * "Waiting on customer": tasks in this status pause their SLA timers.
+     */
+    pauses_sla?: boolean;
     position?: number | null;
 };
 
@@ -11563,6 +11636,10 @@ export type StatusRecord = {
     description: string;
     id: string;
     name: string;
+    /**
+     * "Waiting on customer": while a task is in this status, its SLA timers stand still.
+     */
+    pauses_sla: boolean;
     position: number;
     project_id: string;
     version: number;
@@ -11575,6 +11652,10 @@ export type StatusUpdateBody = {
     description?: string;
     expected_version: number;
     name: string;
+    /**
+     * Absent keeps the flag.
+     */
+    pauses_sla?: boolean | null;
     position: number;
 };
 
@@ -12041,6 +12122,7 @@ export type TaskRecord = {
     priority: string;
     project_id: string;
     recurrence: null | TaskRecurrence;
+    sla: null | TaskSla;
     source_url?: string | null;
     status_id: string;
     /**
@@ -12125,6 +12207,47 @@ export type TaskRelationRecord = {
 };
 
 export type TaskRelationType = 'blocks' | 'related' | 'duplicate';
+
+/**
+ * A task's SLA timers; `null` on a task without timers.
+ */
+export type TaskSla = {
+    first_response: null | TaskSlaTimer;
+    /**
+     * The task is in a status that pauses SLAs: its open timers stand still.
+     */
+    paused: boolean;
+    resolution: null | TaskSlaTimer;
+};
+
+/**
+ * One timer of a task.
+ */
+export type TaskSlaTimer = {
+    /**
+     * When the deadline passed without the target being met; it stays, also after a reopen or
+     * a priority change.
+     */
+    breached_at: string | null;
+    /**
+     * The deadline: the creation time plus the target and the time spent in pausing statuses.
+     */
+    due_at: string;
+    /**
+     * When the target was met: the first response, or the resolution. A reopened task clears the
+     * resolution's.
+     */
+    met_at: string | null;
+    /**
+     * `met` (met on time), `breached`, `paused`, `at_risk` (80 % of the target passed) or
+     * `running`.
+     */
+    state: string;
+    /**
+     * The target, in minutes.
+     */
+    target_minutes: number;
+};
 
 /**
  * The time logged on a task, oldest day first, with the totals shown on the task.
@@ -13036,7 +13159,7 @@ export type WebhookDelivery = {
     state: string;
 };
 
-export type WebhookEventType = 'task.created' | 'task.updated' | 'task.deleted';
+export type WebhookEventType = 'task.created' | 'task.updated' | 'task.deleted' | 'task.sla_warning' | 'task.sla_breached';
 
 export type WebhookRecord = {
     conversation_id: string;
@@ -22968,6 +23091,156 @@ export type PublicRestoreProjectResponses = {
 };
 
 export type PublicRestoreProjectResponse = PublicRestoreProjectResponses[keyof PublicRestoreProjectResponses];
+
+export type PublicGetProjectSlaData = {
+    body?: never;
+    headers?: {
+        /**
+         * Frontend contract identifier. Unsupported values return contract_mismatch; current value: orbit-api-v1.
+         */
+        'X-Orbit-Contract'?: string;
+    };
+    path: {
+        /**
+         * The token's workspace, from `GET /me`.
+         */
+        workspace_id: string;
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/public/v1/workspaces/{workspace_id}/projects/{project_id}/sla';
+};
+
+export type PublicGetProjectSlaErrors = {
+    /**
+     * invalid_proxy_headers
+     */
+    400: Problem;
+    /**
+     * unauthorized
+     */
+    401: Problem;
+    /**
+     * insufficient_scope
+     */
+    403: Problem;
+    /**
+     * not_found
+     */
+    404: Problem;
+    /**
+     * contract_mismatch
+     */
+    409: Problem;
+    /**
+     * request_too_large
+     */
+    413: Problem;
+    /**
+     * rate_limit_exceeded
+     */
+    429: Problem;
+    /**
+     * internal_error
+     */
+    500: Problem;
+    /**
+     * internal_error or another documented stable code
+     */
+    default: Problem;
+};
+
+export type PublicGetProjectSlaError = PublicGetProjectSlaErrors[keyof PublicGetProjectSlaErrors];
+
+export type PublicGetProjectSlaResponses = {
+    /**
+     * The policy
+     */
+    200: ProjectSla;
+};
+
+export type PublicGetProjectSlaResponse = PublicGetProjectSlaResponses[keyof PublicGetProjectSlaResponses];
+
+export type PublicSetProjectSlaData = {
+    body: ProjectSla;
+    headers?: {
+        /**
+         * Frontend contract identifier. Unsupported values return contract_mismatch; current value: orbit-api-v1.
+         */
+        'X-Orbit-Contract'?: string;
+    };
+    path: {
+        /**
+         * The token's workspace, from `GET /me`.
+         */
+        workspace_id: string;
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/public/v1/workspaces/{workspace_id}/projects/{project_id}/sla';
+};
+
+export type PublicSetProjectSlaErrors = {
+    /**
+     * invalid_proxy_headers, invalid_request
+     */
+    400: Problem;
+    /**
+     * unauthorized
+     */
+    401: Problem;
+    /**
+     * workspace_read_only
+     */
+    402: Problem;
+    /**
+     * insufficient_scope, origin_forbidden, workspace_action_forbidden
+     */
+    403: Problem;
+    /**
+     * not_found
+     */
+    404: Problem;
+    /**
+     * contract_mismatch
+     */
+    409: Problem;
+    /**
+     * request_too_large
+     */
+    413: Problem;
+    /**
+     * validation_failed
+     */
+    422: Problem;
+    /**
+     * rate_limit_exceeded
+     */
+    429: Problem;
+    /**
+     * internal_error
+     */
+    500: Problem;
+    /**
+     * service_unavailable
+     */
+    503: Problem;
+    /**
+     * internal_error or another documented stable code
+     */
+    default: Problem;
+};
+
+export type PublicSetProjectSlaError = PublicSetProjectSlaErrors[keyof PublicSetProjectSlaErrors];
+
+export type PublicSetProjectSlaResponses = {
+    /**
+     * The new policy
+     */
+    200: ProjectSla;
+};
+
+export type PublicSetProjectSlaResponse = PublicSetProjectSlaResponses[keyof PublicSetProjectSlaResponses];
 
 export type PublicListStatusesData = {
     body?: never;
@@ -56309,6 +56582,124 @@ export type RestoreProjectResponses = {
 };
 
 export type RestoreProjectResponse = RestoreProjectResponses[keyof RestoreProjectResponses];
+
+export type GetProjectSlaData = {
+    body?: never;
+    headers?: {
+        /**
+         * Frontend contract identifier. Unsupported values return contract_mismatch; current value: orbit-api-v1.
+         */
+        'X-Orbit-Contract'?: string;
+    };
+    path: {
+        workspace_id: string;
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/workspaces/{workspace_id}/projects/{project_id}/sla';
+};
+
+export type GetProjectSlaErrors = {
+    /**
+     * invalid_proxy_headers
+     */
+    400: TaskProblem;
+    /**
+     * authentication_required
+     */
+    401: TaskProblem;
+    /**
+     * task_resource_not_found
+     */
+    404: TaskProblem;
+    /**
+     * contract_mismatch
+     */
+    409: TaskProblem;
+    /**
+     * request_too_large
+     */
+    413: TaskProblem;
+    /**
+     * internal_error
+     */
+    500: TaskProblem;
+    /**
+     * internal_error or another documented stable code
+     */
+    default: TaskProblem;
+};
+
+export type GetProjectSlaError = GetProjectSlaErrors[keyof GetProjectSlaErrors];
+
+export type GetProjectSlaResponses = {
+    200: ProjectSla;
+};
+
+export type GetProjectSlaResponse = GetProjectSlaResponses[keyof GetProjectSlaResponses];
+
+export type SetProjectSlaData = {
+    body: ProjectSla;
+    headers?: {
+        /**
+         * Frontend contract identifier. Unsupported values return contract_mismatch; current value: orbit-api-v1.
+         */
+        'X-Orbit-Contract'?: string;
+    };
+    path: {
+        workspace_id: string;
+        project_id: string;
+    };
+    query?: never;
+    url: '/api/v1/workspaces/{workspace_id}/projects/{project_id}/sla';
+};
+
+export type SetProjectSlaErrors = {
+    /**
+     * invalid_proxy_headers
+     */
+    400: TaskProblem;
+    /**
+     * authentication_required
+     */
+    401: TaskProblem;
+    /**
+     * origin_forbidden, task_action_forbidden
+     */
+    403: TaskProblem;
+    /**
+     * task_resource_not_found
+     */
+    404: TaskProblem;
+    /**
+     * contract_mismatch
+     */
+    409: TaskProblem;
+    /**
+     * request_too_large
+     */
+    413: TaskProblem;
+    /**
+     * validation_failed
+     */
+    422: TaskProblem;
+    /**
+     * internal_error
+     */
+    500: TaskProblem;
+    /**
+     * internal_error or another documented stable code
+     */
+    default: TaskProblem;
+};
+
+export type SetProjectSlaError = SetProjectSlaErrors[keyof SetProjectSlaErrors];
+
+export type SetProjectSlaResponses = {
+    200: ProjectSla;
+};
+
+export type SetProjectSlaResponse = SetProjectSlaResponses[keyof SetProjectSlaResponses];
 
 export type ListStatusesData = {
     body?: never;

@@ -278,6 +278,8 @@ pub const CONTRACT_ID: &str = "orbit-api-v1";
         crate::public_api::projects::remove_project_member,
         crate::public_api::projects::reorder_statuses,
         crate::public_api::projects::reorder_milestones,
+        crate::public_api::projects::project_sla,
+        crate::public_api::projects::set_project_sla,
         crate::public_api::projects::move_unfinished,
         // public_api::doc_actions
         crate::public_api::doc_actions::search_docs,
@@ -397,6 +399,8 @@ pub const CONTRACT_ID: &str = "orbit-api-v1";
         crate::task_routes::create_label,
         crate::task_routes::update_label,
         crate::task_routes::delete_label,
+        crate::task_routes::get_project_sla,
+        crate::task_routes::set_project_sla,
         crate::task_routes::list_milestones,
         crate::task_routes::create_milestone,
         crate::task_routes::update_milestone,
@@ -1347,6 +1351,7 @@ fn project_responses(operation_id: &str, responses: &mut Codes) {
             | "public_reorder_statuses"
             | "public_reorder_milestones"
             | "public_move_unfinished_cycle_tasks"
+            | "public_set_project_sla"
     );
     if write {
         add_code(responses, "400", "invalid_request");
@@ -1370,6 +1375,7 @@ fn project_responses(operation_id: &str, responses: &mut Codes) {
             | "public_add_project_member"
             | "public_remove_project_member"
             | "public_reorder_statuses"
+            | "public_set_project_sla"
     ) {
         add_code(responses, "403", "workspace_action_forbidden");
     }
@@ -1393,6 +1399,7 @@ fn project_responses(operation_id: &str, responses: &mut Codes) {
         "public_purge_project" => add_code(responses, "409", "conflict"),
         "public_add_project_member" => add_code(responses, "409", "task_conflict"),
         "public_move_unfinished_cycle_tasks" => add_code(responses, "409", "conflict"),
+        "public_set_project_sla" => add_code(responses, "422", "validation_failed"),
         _ => {}
     }
 }
@@ -2535,6 +2542,8 @@ fn task_operation(operation_id: &str) -> bool {
             | "update_status"
             | "delete_status"
             | "reorder_statuses"
+            | "get_project_sla"
+            | "set_project_sla"
             | "list_labels"
             | "list_project_labels"
             | "create_label"
@@ -2616,6 +2625,7 @@ fn task_errors(operation_id: &str, responses: &mut BTreeMap<&'static str, Vec<&'
             | "delete_task_relation"
             | "create_time_entry"
             | "update_time_entry"
+            | "set_project_sla"
     ) || operation_id == "list_tasks"
     {
         add_code(responses, "422", "validation_failed");
@@ -2691,7 +2701,7 @@ fn task_errors(operation_id: &str, responses: &mut BTreeMap<&'static str, Vec<&'
     }
     if matches!(
         operation_id,
-        "purge_project" | "empty_task_trash" | "purge_task"
+        "purge_project" | "empty_task_trash" | "purge_task" | "set_project_sla"
     ) {
         add_code(responses, "403", "task_action_forbidden");
     }

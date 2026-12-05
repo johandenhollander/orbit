@@ -1,7 +1,7 @@
 import { fieldActivityText } from '@orbit/api/taskFields'
 import type { User } from '@/features/workspaces/models'
 import { formatTaskIdentifier } from '@/lib/taskLinks'
-import type { AttachmentRecord, AuditEvent, CommentRecord, LabelRecord, ProjectRecord, TaskCycle, TaskFieldValue, TaskMilestone, TaskRecord, TaskRecurrence } from '@orbit/api/generated/types.gen'
+import type { AttachmentRecord, AuditEvent, CommentRecord, LabelRecord, ProjectRecord, TaskCycle, TaskFieldValue, TaskMilestone, TaskRecord, TaskRecurrence, TaskSla } from '@orbit/api/generated/types.gen'
 
 export type StatusCategory = 'unstarted' | 'started' | 'completed' | 'cancelled' | 'duplicate'
 export type TaskPriority = 'none' | 'low' | 'medium' | 'high' | 'urgent'
@@ -20,6 +20,8 @@ export interface TaskStatusDef {
   category: StatusCategory
   position: number
   version: number
+  /** "Waiting on customer": open SLA timers of a task stand still while it is in this status. */
+  pausesSla?: boolean
 }
 
 /** Another task as a relation needs it; the identifier is built from its project's key (`taskIdentifier`). */
@@ -129,6 +131,8 @@ export interface Task {
   duplicateOf?: TaskRef | null
   /** At least one open task (not completed, cancelled or duplicate) blocks this one. */
   blocked?: boolean
+  /** The SLA timers as the API sends them (read with `@orbit/api/sla`); null when the task has none. */
+  sla?: TaskSla | null
   /** Parent task id; null at the top level. */
   parentTaskId?: string | null
   /** The parent, for the "Parent title ›" label. */
@@ -200,6 +204,13 @@ const ACTIVITY_TEXT: Record<string, string> = {
 
 function genericActivityText(action: string): string {
   return ACTIVITY_TEXT[action] ?? action.split('.').reverse().join(' ')
+}
+
+/** Sentence for an SLA audit event (`task.sla_warning`, `task.sla_breached`), written by Orbit itself. */
+export function slaActivityText(action: string, metadata: Record<string, unknown>): string | null {
+  if (action !== 'task.sla_warning' && action !== 'task.sla_breached') return null
+  const timer = metadata.timer === 'resolution' ? 'resolution' : 'first response'
+  return action === 'task.sla_warning' ? `warned that the ${timer} target is due soon` : `marked the ${timer} target as breached`
 }
 
 /**
@@ -407,9 +418,14 @@ export function taskFromRecord(
       const base: TaskActivity = {
         id: event.id,
         actorId: event.actor_id ?? '',
-        actorName: typeof metadata.actor_service_account_name === 'string' ? metadata.actor_service_account_name : undefined,
+        actorName:
+          typeof metadata.actor_service_account_name === 'string'
+            ? metadata.actor_service_account_name
+            : event.action.startsWith('task.sla_')
+              ? 'Orbit'
+              : undefined,
         actorServiceAccountId: typeof metadata.actor_service_account_id === 'string' ? metadata.actor_service_account_id : undefined,
-        text: sentence?.text ?? fieldActivityText(event.action, metadata) ?? genericActivityText(event.action),
+        text: sentence?.text ?? slaActivityText(event.action, metadata) ?? fieldActivityText(event.action, metadata) ?? genericActivityText(event.action),
         related: sentence?.related,
         statusId: sentence?.statusId,
         createdAt: event.occurred_at,
@@ -424,6 +440,7 @@ export function taskFromRecord(
       ? { id: record.duplicate_of.id, projectId: record.duplicate_of.project_id, number: record.duplicate_of.number, title: record.duplicate_of.title }
       : null,
     blocked: record.blocked ?? false,
+    sla: record.sla ?? null,
     parentTaskId: wire.parent_task_id ?? null,
     parent: wire.parent ? keyRef(wire.parent) : null,
     subIssueCount: wire.sub_issue_count ?? 0,

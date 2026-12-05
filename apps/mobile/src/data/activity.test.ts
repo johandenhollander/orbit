@@ -76,6 +76,17 @@ describe('activityRows', () => {
     ])
   })
 
+  test('SLA events are written by Orbit and name the timer', () => {
+    const rows = activityRows(
+      [event('e1', 'task.sla_warning', { timer: 'first_response' }), event('e2', 'task.sla_breached', { timer: 'resolution' })],
+      context,
+    )
+    expect(rows.map((row) => [row.actorName, row.text])).toEqual([
+      ['Orbit', 'warned that the first response target is due soon'],
+      ['Orbit', 'marked the resolution target as breached'],
+    ])
+  })
+
   test('relations, parents, automation and the generic fallback', () => {
     const rows = activityRows(
       [

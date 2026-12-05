@@ -12,7 +12,7 @@ import { PriorityPicker } from './PriorityPicker'
 import { StatusPicker } from './StatusPicker'
 import { AssigneePicker } from './AssigneePicker'
 import { LinkifiedText } from './LinkifiedText'
-import { CustomFieldChip, CycleChip, DateStamp, EstimateChip, MilestoneChip, ProjectChip } from './TaskPropertyChips'
+import { CustomFieldChip, CycleChip, DateStamp, EstimateChip, MilestoneChip, ProjectChip, SlaChip } from './TaskPropertyChips'
 import { taskFieldValue } from '@/features/tasks/fieldsLib'
 import { DueDatePicker } from './DueDatePicker'
 import { SubIssueProgress, completedStatusColor } from './SubIssueProgress'
@@ -62,7 +62,7 @@ interface TaskRowProps {
   nest?: NestRowProps
 }
 
-/** List row: [checkbox] priority · id · [tree gutter] status · [parent ›] title … labels · custom fields · progress · project · milestone · cycle · estimate · due · assignee · created · updated. */
+/** List row: [checkbox] priority · id · [tree gutter] status · [parent ›] title … labels · custom fields · progress · project · milestone · cycle · estimate · SLA · due · assignee · created · updated. */
 export function TaskRow({ task, statuses, labels, users, assignees, project, milestone, cycle, properties, customFields, selected, dragging, draggable, dropEdge, onOpen, onToggleSelect, onDragStart, onDragEnd, onRequestDuplicate, tree, showParent, nest }: TaskRowProps) {
   const status = statuses.find((s) => s.id === task.statusId)
   const has = (property: TaskProperty) => properties.includes(property)
@@ -171,6 +171,8 @@ export function TaskRow({ task, statuses, labels, users, assignees, project, mil
       {has('milestone') ? <span className="flex w-[5.5rem] shrink-0 max-[1099px]:hidden"><MilestoneChip milestone={milestone} className="max-w-full text-xs" /></span> : null}
       {has('cycle') ? <span className="flex w-[4.5rem] shrink-0 max-[1099px]:hidden"><CycleChip cycle={cycle} className="max-w-full text-xs" /></span> : null}
       {has('estimate') ? <span className="flex w-12 shrink-0 max-[640px]:hidden"><EstimateChip task={task} className="text-xs" /></span> : null}
+      {/* the SLA countdown is no display property: a task in a project with an SLA shows it while a timer is open */}
+      <SlaChip task={task} className="text-xs" />
       {has('due_date') ? <DueDatePicker task={task} status={status} className="w-[4.25rem] shrink-0 text-xs max-[640px]:hidden" /> : null}
       {/* at most two circles (28px) so the slot stays narrow */}
       {has('assignee') ? <AssigneePicker task={task} users={users} max={assignees.length > 2 ? 1 : 2} className="w-7 justify-end" /> : null}

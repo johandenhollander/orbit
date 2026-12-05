@@ -20757,6 +20757,334 @@
         ]
       }
     },
+    "/api/public/v1/workspaces/{workspace_id}/projects/{project_id}/sla": {
+      "get": {
+        "tags": [
+          "public-api"
+        ],
+        "summary": "The SLA policy of a project",
+        "description": "For each priority, the first-response and resolution targets in minutes. Tasks carry their timers in `sla`. An empty list means the project has no SLA.",
+        "operationId": "public_get_project_sla",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "The token's workspace, from `GET /me`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Orbit-Contract",
+            "in": "header",
+            "description": "Frontend contract identifier. Unsupported values return contract_mismatch; current value: orbit-api-v1.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The policy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectSla"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_proxy_headers",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "insufficient_scope",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "contract_mismatch",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "request_too_large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "rate_limit_exceeded",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "internal_error or another documented stable code",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "public-api"
+        ],
+        "summary": "Replace the SLA policy of a project",
+        "description": "An empty `targets` list removes the policy. New targets apply to tasks created afterwards, and to an open task at its next priority change or project move. The token's creator must be allowed to manage the project.",
+        "operationId": "public_set_project_sla",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "description": "The token's workspace, from `GET /me`.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Orbit-Contract",
+            "in": "header",
+            "description": "Frontend contract identifier. Unsupported values return contract_mismatch; current value: orbit-api-v1.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectSla"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The new policy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectSla"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_proxy_headers, invalid_request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "workspace_read_only",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "insufficient_scope, origin_forbidden, workspace_action_forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "not_found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "contract_mismatch",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "request_too_large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "validation_failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "rate_limit_exceeded",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "internal_error or another documented stable code",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/api/public/v1/workspaces/{workspace_id}/projects/{project_id}/statuses": {
       "get": {
         "tags": [
@@ -95528,6 +95856,279 @@
         ]
       }
     },
+    "/api/v1/workspaces/{workspace_id}/projects/{project_id}/sla": {
+      "get": {
+        "tags": [
+          "crate::task_routes"
+        ],
+        "operationId": "get_project_sla",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Orbit-Contract",
+            "in": "header",
+            "description": "Frontend contract identifier. Unsupported values return contract_mismatch; current value: orbit-api-v1.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectSla"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_proxy_headers",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "authentication_required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "task_resource_not_found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "contract_mismatch",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskProblem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "request_too_large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskProblem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskProblem"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "internal_error or another documented stable code",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "crate::task_routes"
+        ],
+        "summary": "Replaces the project's SLA policy; an empty `targets` list removes it. Needs the right to\nmanage the project.",
+        "operationId": "set_project_sla",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Orbit-Contract",
+            "in": "header",
+            "description": "Frontend contract identifier. Unsupported values return contract_mismatch; current value: orbit-api-v1.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectSla"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectSla"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_proxy_headers",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "authentication_required",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "origin_forbidden, task_action_forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "task_resource_not_found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "contract_mismatch",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskProblem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "request_too_large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "validation_failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskProblem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskProblem"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "internal_error or another documented stable code",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskProblem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/workspaces/{workspace_id}/projects/{project_id}/statuses": {
       "get": {
         "tags": [
@@ -117578,6 +118179,7 @@
                 "github_pull_number",
                 "github_actor_login",
                 "github_review_state",
+                "sla_timer",
                 "read_at",
                 "created_at"
               ],
@@ -117654,7 +118256,7 @@
                 },
                 "kind": {
                   "type": "string",
-                  "description": "`task_assigned`, `comment_mentioned` (task comment), `description_mentioned` (task\ndescription), `page_comment_mentioned`, `page_mentioned` (a doc), `chat_mentioned`,\n`chat_reported`, `import_finished`, `github_review_requested`, `github_review` or\n`github_merged`."
+                  "description": "`task_assigned`, `comment_mentioned` (task comment), `description_mentioned` (task\ndescription), `page_comment_mentioned`, `page_mentioned` (a doc), `chat_mentioned`,\n`chat_reported`, `import_finished`, `github_review_requested`, `github_review`,\n`github_merged`, `sla_warning` (80 % of a task's SLA target passed) or `sla_breached`."
                 },
                 "page_comment_id": {
                   "type": [
@@ -117682,6 +118284,13 @@
                   ],
                   "format": "date-time",
                   "description": "`null` while unread."
+                },
+                "sla_timer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "`first_response` or `resolution` for `sla_warning` and `sla_breached`."
                 },
                 "task_id": {
                   "type": [
@@ -117813,6 +118422,7 @@
                 "color",
                 "category",
                 "position",
+                "pauses_sla",
                 "version"
               ],
               "properties": {
@@ -117831,6 +118441,10 @@
                 },
                 "name": {
                   "type": "string"
+                },
+                "pauses_sla": {
+                  "type": "boolean",
+                  "description": "\"Waiting on customer\": tasks in this status pause their SLA timers."
                 },
                 "position": {
                   "type": "integer",
@@ -117892,6 +118506,7 @@
                     "creator_id",
                     "creator_service_account",
                     "external_id",
+                    "sla",
                     "version"
                   ],
                   "properties": {
@@ -118007,6 +118622,17 @@
                         {
                           "$ref": "#/components/schemas/TaskRecurrence",
                           "description": "How the task repeats; null when it does not. Completing it creates the next occurrence."
+                        }
+                      ]
+                    },
+                    "sla": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "$ref": "#/components/schemas/TaskSla",
+                          "description": "The task's SLA timers (first response and resolution) from its project's SLA policy;\n`null` when the task has none."
                         }
                       ]
                     },
@@ -122664,7 +123290,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`task_assigned`, `comment_mentioned` (task comment), `description_mentioned` (task\ndescription), `page_comment_mentioned`, `page_mentioned` (an @mention in a page body) or\n`chat_mentioned` (a chat message), `import_finished` (a long import ended), `chat_reported` (a member\nreported a chat message), or a GitHub pull request notice: `github_review_requested`, `github_review`,\n`github_merged`."
+            "description": "`task_assigned`, `comment_mentioned` (task comment), `description_mentioned` (task\ndescription), `page_comment_mentioned`, `page_mentioned` (an @mention in a page body) or\n`chat_mentioned` (a chat message), `import_finished` (a long import ended), `chat_reported` (a member\nreported a chat message), or a GitHub pull request notice: `github_review_requested`, `github_review`,\n`github_merged`, or an SLA notice about the task: `sla_warning`, `sla_breached`."
           },
           "page_block_id": {
             "type": [
@@ -122701,6 +123327,13 @@
           },
           "recipient_user_id": {
             "type": "string"
+          },
+          "sla_timer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The timer of an `sla_warning` (80 % of the target passed) or `sla_breached` notification:\n`first_response` or `resolution`."
           },
           "task_id": {
             "type": [
@@ -125592,7 +126225,7 @@
                 },
                 "kind": {
                   "type": "string",
-                  "description": "`task_assigned`, `comment_mentioned` (task comment), `description_mentioned` (task\ndescription), `page_comment_mentioned`, `page_mentioned` (an @mention in a page body) or\n`chat_mentioned` (a chat message), `import_finished` (a long import ended), `chat_reported` (a member\nreported a chat message), or a GitHub pull request notice: `github_review_requested`, `github_review`,\n`github_merged`."
+                  "description": "`task_assigned`, `comment_mentioned` (task comment), `description_mentioned` (task\ndescription), `page_comment_mentioned`, `page_mentioned` (an @mention in a page body) or\n`chat_mentioned` (a chat message), `import_finished` (a long import ended), `chat_reported` (a member\nreported a chat message), or a GitHub pull request notice: `github_review_requested`, `github_review`,\n`github_merged`, or an SLA notice about the task: `sla_warning`, `sla_breached`."
                 },
                 "page_block_id": {
                   "type": [
@@ -125629,6 +126262,13 @@
                 },
                 "recipient_user_id": {
                   "type": "string"
+                },
+                "sla_timer": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The timer of an `sla_warning` (80 % of the target passed) or `sla_breached` notification:\n`first_response` or `resolution`."
                 },
                 "task_id": {
                   "type": [
@@ -125778,6 +126418,7 @@
                 "color",
                 "category",
                 "position",
+                "pauses_sla",
                 "version"
               ],
               "properties": {
@@ -125795,6 +126436,10 @@
                 },
                 "name": {
                   "type": "string"
+                },
+                "pauses_sla": {
+                  "type": "boolean",
+                  "description": "\"Waiting on customer\": while a task is in this status, its SLA timers stand still."
                 },
                 "position": {
                   "type": "integer",
@@ -126178,7 +126823,8 @@
                 "parent",
                 "sub_issue_count",
                 "sub_issue_closed_count",
-                "field_values"
+                "field_values",
+                "sla"
               ],
               "properties": {
                 "ancestors": {
@@ -126354,6 +127000,17 @@
                     {
                       "$ref": "#/components/schemas/TaskRecurrence",
                       "description": "How the task repeats; null when it does not. Completing it creates the next occurrence."
+                    }
+                  ]
+                },
+                "sla": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TaskSla",
+                      "description": "The task's SLA timers (first response and resolution) from its project's SLA policy; null\nwhen the task has none."
                     }
                   ]
                 },
@@ -126973,6 +127630,59 @@
             "type": "string"
           }
         }
+      },
+      "ProjectSla": {
+        "type": "object",
+        "description": "A project's SLA policy. An empty list means the project has no SLA.",
+        "required": [
+          "targets"
+        ],
+        "properties": {
+          "targets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectSlaTarget"
+            },
+            "description": "The priorities with a target, most urgent first. A priority without a target is left out."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ProjectSlaTarget": {
+        "type": "object",
+        "description": "One priority of a project's SLA policy.",
+        "required": [
+          "priority",
+          "first_response_minutes",
+          "resolution_minutes"
+        ],
+        "properties": {
+          "first_response_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Minutes until the first response (1 to 527,040); `null` for no first-response timer.",
+            "maximum": 527040,
+            "minimum": 1
+          },
+          "priority": {
+            "type": "string",
+            "description": "`urgent`, `high`, `medium` or `low`; each at most once."
+          },
+          "resolution_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Minutes until the resolution (1 to 527,040); `null` for no resolution timer.",
+            "maximum": 527040,
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
       },
       "ProjectTaskFieldsBody": {
         "type": "object",
@@ -127976,6 +128686,13 @@
           "name": {
             "type": "string",
             "description": "1 to 200 characters."
+          },
+          "pauses_sla": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "\"Waiting on customer\": tasks in this status pause their SLA timers. Default `false`."
           },
           "position": {
             "type": [
@@ -129959,6 +130676,7 @@
           "github_pull_number",
           "github_actor_login",
           "github_review_state",
+          "sla_timer",
           "read_at",
           "created_at"
         ],
@@ -130035,7 +130753,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`task_assigned`, `comment_mentioned` (task comment), `description_mentioned` (task\ndescription), `page_comment_mentioned`, `page_mentioned` (a doc), `chat_mentioned`,\n`chat_reported`, `import_finished`, `github_review_requested`, `github_review` or\n`github_merged`."
+            "description": "`task_assigned`, `comment_mentioned` (task comment), `description_mentioned` (task\ndescription), `page_comment_mentioned`, `page_mentioned` (a doc), `chat_mentioned`,\n`chat_reported`, `import_finished`, `github_review_requested`, `github_review`,\n`github_merged`, `sla_warning` (80 % of a task's SLA target passed) or `sla_breached`."
           },
           "page_comment_id": {
             "type": [
@@ -130063,6 +130781,13 @@
             ],
             "format": "date-time",
             "description": "`null` while unread."
+          },
+          "sla_timer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`first_response` or `resolution` for `sla_warning` and `sla_breached`."
           },
           "task_id": {
             "type": [
@@ -130451,6 +131176,7 @@
           "color",
           "category",
           "position",
+          "pauses_sla",
           "version"
         ],
         "properties": {
@@ -130469,6 +131195,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "pauses_sla": {
+            "type": "boolean",
+            "description": "\"Waiting on customer\": tasks in this status pause their SLA timers."
           },
           "position": {
             "type": "integer",
@@ -130511,6 +131241,7 @@
               "creator_id",
               "creator_service_account",
               "external_id",
+              "sla",
               "version"
             ],
             "properties": {
@@ -130626,6 +131357,17 @@
                   {
                     "$ref": "#/components/schemas/TaskRecurrence",
                     "description": "How the task repeats; null when it does not. Completing it creates the next occurrence."
+                  }
+                ]
+              },
+              "sla": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/TaskSla",
+                    "description": "The task's SLA timers (first response and resolution) from its project's SLA policy;\n`null` when the task has none."
                   }
                 ]
               },
@@ -131513,6 +132255,13 @@
               "null"
             ],
             "description": "1 to 200 characters."
+          },
+          "pauses_sla": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Tasks in this status pause their SLA timers."
           },
           "position": {
             "type": [
@@ -134061,6 +134810,10 @@
           "name": {
             "type": "string"
           },
+          "pauses_sla": {
+            "type": "boolean",
+            "description": "\"Waiting on customer\": tasks in this status pause their SLA timers."
+          },
           "position": {
             "type": [
               "integer",
@@ -134082,6 +134835,7 @@
           "color",
           "category",
           "position",
+          "pauses_sla",
           "version"
         ],
         "properties": {
@@ -134099,6 +134853,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "pauses_sla": {
+            "type": "boolean",
+            "description": "\"Waiting on customer\": while a task is in this status, its SLA timers stand still."
           },
           "position": {
             "type": "integer",
@@ -134143,6 +134901,13 @@
           },
           "name": {
             "type": "string"
+          },
+          "pauses_sla": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Absent keeps the flag."
           },
           "position": {
             "type": "integer",
@@ -135174,7 +135939,8 @@
           "parent",
           "sub_issue_count",
           "sub_issue_closed_count",
-          "field_values"
+          "field_values",
+          "sla"
         ],
         "properties": {
           "ancestors": {
@@ -135350,6 +136116,17 @@
               {
                 "$ref": "#/components/schemas/TaskRecurrence",
                 "description": "How the task repeats; null when it does not. Completing it creates the next occurrence."
+              }
+            ]
+          },
+          "sla": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TaskSla",
+                "description": "The task's SLA timers (first response and resolution) from its project's SLA policy; null\nwhen the task has none."
               }
             ]
           },
@@ -135549,6 +136326,86 @@
           "related",
           "duplicate"
         ]
+      },
+      "TaskSla": {
+        "type": "object",
+        "description": "A task's SLA timers; `null` on a task without timers.",
+        "required": [
+          "paused",
+          "first_response",
+          "resolution"
+        ],
+        "properties": {
+          "first_response": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TaskSlaTimer",
+                "description": "`null` when the task's priority has no first-response target."
+              }
+            ]
+          },
+          "paused": {
+            "type": "boolean",
+            "description": "The task is in a status that pauses SLAs: its open timers stand still."
+          },
+          "resolution": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TaskSlaTimer",
+                "description": "`null` when the task's priority has no resolution target."
+              }
+            ]
+          }
+        }
+      },
+      "TaskSlaTimer": {
+        "type": "object",
+        "description": "One timer of a task.",
+        "required": [
+          "target_minutes",
+          "due_at",
+          "met_at",
+          "breached_at",
+          "state"
+        ],
+        "properties": {
+          "breached_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the deadline passed without the target being met; it stays, also after a reopen or\na priority change."
+          },
+          "due_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The deadline: the creation time plus the target and the time spent in pausing statuses."
+          },
+          "met_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the target was met: the first response, or the resolution. A reopened task clears the\nresolution's."
+          },
+          "state": {
+            "type": "string",
+            "description": "`met` (met on time), `breached`, `paused`, `at_risk` (80 % of the target passed) or\n`running`."
+          },
+          "target_minutes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The target, in minutes."
+          }
+        }
       },
       "TaskTimeEntries": {
         "type": "object",
@@ -137753,7 +138610,9 @@
         "enum": [
           "task.created",
           "task.updated",
-          "task.deleted"
+          "task.deleted",
+          "task.sla_warning",
+          "task.sla_breached"
         ]
       },
       "WebhookRecord": {

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { AttachmentRecord, AuditEvent, CommentRecord, ProjectRecord, TaskRecord } from '@orbit/api/generated/types.gen'
-import { refIdentifier, taskFromRecord, taskIdentifier } from './models'
+import { refIdentifier, slaActivityText, taskFromRecord, taskIdentifier } from './models'
 
 const project: ProjectRecord = {
   id: 'project-1', workspace_id: 'workspace-1', name: 'Launch', key: 'LCH', color: '#123456',
@@ -14,7 +14,7 @@ const record: TaskRecord = {
   due_at: '2030-01-02T12:30:00.000Z',
   created_at: '2026-09-04T10:00:00Z', updated_at: '2026-09-04T11:00:00Z', duplicate_of: null, blocked: false, version: 7,
   parent: null, parent_task_id: null, sub_issue_count: 0, sub_issue_closed_count: 0, recurrence: null,
-  milestone_id: null, cycle_id: null, estimate: null, field_values: [],
+  milestone_id: null, cycle_id: null, estimate: null, field_values: [], sla: null,
 }
 const comment: CommentRecord = {
   id: 'comment-1', workspace_id: 'workspace-1', task_id: record.id, author_id: 'user-1', author_service_account_id: null, author_service_account_name: null,
@@ -195,4 +195,16 @@ test('an update event becomes one row per changed field; an event with nothing t
     { field: 'description' },
   ])
   expect(task.activity[0]!.statusId).toBe('done')
+})
+
+test('the task keeps its SLA timers as the API sends them, for the shared SLA helper', () => {
+  expect(taskFromRecord(record, project).sla).toBeNull()
+  const sla = { paused: false, first_response: { target_minutes: 30, due_at: '2026-09-04T10:30:00Z', met_at: null, breached_at: null, state: 'running' }, resolution: null }
+  expect(taskFromRecord({ ...record, sla }, project).sla).toEqual(sla)
+})
+
+test('SLA audit events read as sentences that name the timer', () => {
+  expect(slaActivityText('task.sla_warning', { timer: 'first_response' })).toBe('warned that the first response target is due soon')
+  expect(slaActivityText('task.sla_breached', { timer: 'resolution' })).toBe('marked the resolution target as breached')
+  expect(slaActivityText('task.updated', {})).toBeNull()
 })

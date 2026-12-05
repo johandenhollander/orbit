@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { Alert, FlatList, Pressable, View } from 'react-native'
 
 import { relativeTime } from '../../data/format'
-import { isMention, notificationCopy, notificationLine, notificationTarget, notificationTaskStatus } from '../../data/inbox'
+import { isMention, isSlaNotice, notificationCopy, notificationLine, notificationTarget, notificationTaskStatus } from '../../data/inbox'
 import * as api from '../../data/orbit'
 import type { NotificationRecord } from '../../data/orbit'
 import { useOrbit } from '../../orbit-context'
@@ -116,6 +116,9 @@ export default function ActivityScreen() {
                   {/* an import notice is the user's own: the import glyph, not their initial */}
                   {item.import_id ? (
                     <Icon name="import" size={16} color={colors.mutedForeground} />
+                  ) : isSlaNotice(item) ? (
+                    // an SLA notice is the system's (the reader is its actor): a clock, not their initial
+                    <Icon name="clock" size={16} color={item.kind === 'sla_breached' ? colors.destructive : colors.mutedForeground} />
                   ) : item.kind.startsWith('github_') && item.actor_user_id === item.recipient_user_id ? (
                     // who acted on GitHub has no Orbit account: a code glyph, not the reader's own initial
                     <Icon name="code" size={16} color={colors.mutedForeground} />

@@ -22,7 +22,7 @@ use crate::export::names::{
 };
 use crate::export::{ExportEntry, ExportLimits, compressed_type, plan, zip_time};
 use crate::repositories::page_export::{PageExportError, PageExportRepository};
-use crate::repositories::tasks::{TaskFieldKind, TaskFieldOption, live_value};
+use crate::repositories::tasks::{TaskFieldKind, TaskFieldOption, live_value, sla};
 
 pub(super) const README: &str = "\
 Orbit workspace export
@@ -845,6 +845,38 @@ async fn tasks(
         }
     }
 
+    // SLA timers, as the API shows them on the task (`sla`).
+    let mut sla_timers: HashMap<String, Vec<sla::TimerRow>> = HashMap::new();
+    for row in fetch(
+        "SELECT task_sla_timers.task_id, task_sla_timers.timer, task_sla_timers.target_minutes, \
+         task_sla_timers.due_at, task_sla_timers.met_at, task_sla_timers.warned_at, task_sla_timers.breached_at \
+         FROM task_sla_timers WHERE task_sla_timers.workspace_id = $1",
+    )
+    .await?
+    {
+        let Some(timer) = sla::Timer::parse(row.get::<&str, _>("timer")) else {
+            continue;
+        };
+        sla_timers
+            .entry(row.get("task_id"))
+            .or_default()
+            .push(sla::TimerRow {
+                timer,
+                target_minutes: row.get("target_minutes"),
+                due_at: row.get("due_at"),
+                met_at: row.get("met_at"),
+                warned_at: row.get("warned_at"),
+                breached_at: row.get("breached_at"),
+            });
+    }
+    let sla_paused: BTreeSet<String> = fetch(
+        "SELECT task_id FROM task_sla_state WHERE workspace_id = $1 AND paused_at IS NOT NULL",
+    )
+    .await?
+    .into_iter()
+    .map(|row| row.get("task_id"))
+    .collect();
+
     let mut names = NameSet::default();
     for row in fetch(
         "SELECT tasks.id, tasks.number, projects.project_key, tasks.project_id, tasks.status_id, \
@@ -906,6 +938,10 @@ async fn tasks(
             "time_entries": time_entries.remove(&id).unwrap_or_default(),
             "activity": activity.remove(&id).unwrap_or_default(),
             "field_values": field_values.remove(&id).unwrap_or_default(),
+            "sla": sla::view(
+                sla_paused.contains(&id),
+                &sla_timers.remove(&id).unwrap_or_default(),
+            ),
         });
         zip.json(format!("tasks/{file}.json"), &task).await?;
     }

@@ -62,3 +62,16 @@ test('a chat report opens the reports page and names the reporter', () => {
   expect(notificationCopy(report, undefined, 'Ada')).toEqual({ title: 'Ada reported a chat message', body: 'Open the reports to see the message.' })
   expect(isMention(report)).toBe(false)
 })
+
+test('SLA notices name the timer, come from Orbit (no actor in the line) and open the task', () => {
+  const warning = { ...base, kind: 'sla_warning', sla_timer: 'first_response', task_id: 'task-1', actor_user_id: 'u1' } as NotificationRecord
+  expect(notificationCopy(warning).title).toBe('SLA at risk: First response due soon')
+  expect(notificationCopy({ ...warning, sla_timer: 'resolution' }).title).toBe('SLA at risk: Resolution due soon')
+  const breached = { ...warning, kind: 'sla_breached', sla_timer: 'resolution' } as NotificationRecord
+  expect(notificationCopy(breached).title).toBe('SLA breached: Resolution target missed')
+  expect(notificationCopy(breached).title).not.toContain('assigned')
+  expect(notificationLine(breached, 'Body', 'Ada')).toBe('Body')
+  expect(notificationTarget(breached)).toBe('/tasks/task-1')
+  expect(isMention(warning)).toBe(false)
+  expect(isMention(breached)).toBe(false)
+})

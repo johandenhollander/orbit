@@ -1233,6 +1233,7 @@ impl LinearImportService {
                             color,
                             category.to_owned(),
                             None,
+                            false,
                             &run.request_id,
                             TimestampMillis::now(),
                         )

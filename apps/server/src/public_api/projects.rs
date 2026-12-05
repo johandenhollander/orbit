@@ -18,7 +18,7 @@ use super::{
 use crate::repositories::api_tokens::ApiTokenScope;
 use crate::repositories::project_members::ProjectMemberRecord;
 use crate::repositories::task_recurrences::TaskRecurrence;
-use crate::repositories::tasks::{GithubLink, ProjectRecord, TaskTrashEmptied};
+use crate::repositories::tasks::{GithubLink, ProjectRecord, ProjectSla, TaskTrashEmptied};
 use crate::token_api::{
     Authorized, BulkTaskUpdate, BulkTasks, CycleMove, ReorderItem, TaskPatch, TaskView,
     TokenApiError,
@@ -46,6 +46,10 @@ pub(super) fn routes() -> Router<PublicApiState> {
         .route(
             "/projects/{project_id}/statuses/reorder",
             post(reorder_statuses),
+        )
+        .route(
+            "/projects/{project_id}/sla",
+            get(project_sla).put(set_project_sla),
         )
         .route(
             "/projects/{project_id}/milestones/reorder",
@@ -667,6 +671,65 @@ pub(super) async fn reorder_statuses(
             .await?;
         let statuses = api.reorder_statuses(project, body.items()).await?;
         Ok(list::<_, StatusOut>(statuses, None))
+    }
+    .await;
+    ctx.reply(StatusCode::OK, result)
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/public/v1/workspaces/{workspace_id}/projects/{project_id}/sla",
+    operation_id = "public_get_project_sla",
+    tag = "public-api",
+    summary = "The SLA policy of a project",
+    description = "For each priority, the first-response and resolution targets in minutes. Tasks carry their timers in `sla`. An empty list means the project has no SLA.",
+    params(("workspace_id" = String, Path, description = "The token's workspace, from `GET /me`."), ("project_id" = String, Path)),
+    responses((status = 200, description = "The policy", body = ProjectSla)),
+    security(("bearerAuth" = []))
+)]
+pub(super) async fn project_sla(
+    State(s): State<PublicApiState>,
+    ctx: Ctx,
+    Path((_workspace, project)): Path<(String, String)>,
+) -> Response {
+    let project = path_id!(ctx, project);
+    let result = async {
+        let api = s
+            .api
+            .authorize(&ctx.principal, ApiTokenScope::TasksRead, &ctx.request_id)
+            .await?;
+        api.project_sla(project).await
+    }
+    .await;
+    ctx.reply(StatusCode::OK, result)
+}
+
+#[utoipa::path(
+    put,
+    path = "/api/public/v1/workspaces/{workspace_id}/projects/{project_id}/sla",
+    operation_id = "public_set_project_sla",
+    tag = "public-api",
+    summary = "Replace the SLA policy of a project",
+    description = "An empty `targets` list removes the policy. New targets apply to tasks created afterwards, and to an open task at its next priority change or project move. The token's creator must be allowed to manage the project.",
+    params(("workspace_id" = String, Path, description = "The token's workspace, from `GET /me`."), ("project_id" = String, Path)),
+    request_body = ProjectSla,
+    responses((status = 200, description = "The new policy", body = ProjectSla)),
+    security(("bearerAuth" = []))
+)]
+pub(super) async fn set_project_sla(
+    State(s): State<PublicApiState>,
+    ctx: Ctx,
+    Path((_workspace, project)): Path<(String, String)>,
+    body: Result<Json<ProjectSla>, JsonRejection>,
+) -> Response {
+    let project = path_id!(ctx, project);
+    let body = input!(ctx, ApiTokenScope::TasksWrite, body);
+    let result = async {
+        let api = s
+            .api
+            .authorize(&ctx.principal, ApiTokenScope::TasksWrite, &ctx.request_id)
+            .await?;
+        api.set_project_sla(project, body.targets).await
     }
     .await;
     ctx.reply(StatusCode::OK, result)

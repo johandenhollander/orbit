@@ -132,6 +132,7 @@ pub(super) async fn release_duplicates_in_tx(
         .bind(id.to_string())
         .execute(&mut **tx)
         .await?;
+        super::tasks::sla::sync_in_tx(tx, id, now).await?;
     }
     Ok(())
 }
@@ -755,6 +756,7 @@ impl TaskRepository {
                 &update,
                 request_id,
                 now,
+                true,
                 true,
             )
             .await?;

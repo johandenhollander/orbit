@@ -254,6 +254,7 @@ pub(crate) async fn column_statuses(
                         category_color(category).to_owned(),
                         category.to_owned(),
                         None,
+                        false,
                         request_id,
                         TimestampMillis::now(),
                     )

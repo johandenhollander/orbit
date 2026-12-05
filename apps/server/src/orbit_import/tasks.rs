@@ -352,6 +352,7 @@ async fn ensure_project_structure(
                         color,
                         category.to_owned(),
                         None,
+                        false,
                         &run.request_id,
                         TimestampMillis::now(),
                     )

@@ -33,8 +33,8 @@ pub struct NotificationView {
     pub id: Id,
     /// `task_assigned`, `comment_mentioned` (task comment), `description_mentioned` (task
     /// description), `page_comment_mentioned`, `page_mentioned` (a doc), `chat_mentioned`,
-    /// `chat_reported`, `import_finished`, `github_review_requested`, `github_review` or
-    /// `github_merged`.
+    /// `chat_reported`, `import_finished`, `github_review_requested`, `github_review`,
+    /// `github_merged`, `sla_warning` (80 % of a task's SLA target passed) or `sla_breached`.
     pub kind: String,
     /// The member whose action made the notification.
     #[schema(value_type = String)]
@@ -70,6 +70,9 @@ pub struct NotificationView {
     pub github_actor_login: Option<String>,
     #[schema(required = true)]
     pub github_review_state: Option<String>,
+    /// `first_response` or `resolution` for `sla_warning` and `sla_breached`.
+    #[schema(required = true)]
+    pub sla_timer: Option<String>,
     /// `null` while unread.
     #[schema(value_type = Option<String>, format = DateTime, required = true)]
     pub read_at: Option<TimestampMillis>,
@@ -96,6 +99,7 @@ impl From<NotificationRecord> for NotificationView {
             github_pull_number: n.github_pull_number,
             github_actor_login: n.github_actor_login,
             github_review_state: n.github_review_state,
+            sla_timer: n.sla_timer,
             read_at: n.read_at,
             created_at: n.created_at,
         }
@@ -327,7 +331,11 @@ impl Authorized<'_> {
         Ok(targets
             .iter()
             .map(|target| match target.kind {
-                "task_assigned" | "comment_mentioned" | "description_mentioned" => target
+                "task_assigned"
+                | "comment_mentioned"
+                | "description_mentioned"
+                | "sla_warning"
+                | "sla_breached" => target
                     .task_id
                     .and_then(|id| task_projects.get(&id))
                     .is_some_and(|project| self.approved(*project)),

@@ -1,9 +1,9 @@
 import type { ComponentType } from 'react'
 import type { OptionalTaskProperty, WorkspaceRecord } from '@orbit/api/generated/types.gen'
 import { showsTaskProperty } from '@orbit/api/taskProperties'
-import { Calendar, Category, Danger, DocumentText, Flag, Hierarchy, Link2, Lock, Setting2 as Settings, Tag, TaskSquare } from 'reicon-react'
+import { Calendar, Category, Danger, DocumentText, Flag, Hierarchy, Link2, Lock, Setting2 as Settings, Tag, TaskSquare, Timer } from 'reicon-react'
 
-export type ProjectSettingsSection = 'general' | 'access' | 'statuses' | 'labels' | 'fields' | 'sub-issues' | 'milestones' | 'cycles' | 'docs' | 'github' | 'danger-zone'
+export type ProjectSettingsSection = 'general' | 'access' | 'statuses' | 'labels' | 'fields' | 'sub-issues' | 'sla' | 'milestones' | 'cycles' | 'docs' | 'github' | 'danger-zone'
 
 export interface ProjectSettingsGroup {
   label: string
@@ -27,6 +27,7 @@ const PROJECT_SETTINGS_GROUPS: ProjectSettingsGroup[] = [
       { section: 'labels', label: 'Labels', icon: Tag },
       { section: 'fields', label: 'Fields', icon: TaskSquare },
       { section: 'sub-issues', label: 'Sub-issues', icon: Hierarchy },
+      { section: 'sla', label: 'SLA', icon: Timer },
     ],
   },
   {

@@ -1823,3 +1823,59 @@ async fn custom_task_fields_survive_an_export_and_an_import_into_another_workspa
         [("Fielded".to_owned(), "Notes".to_owned(), json!("Kept"))]
     );
 }
+
+#[tokio::test]
+async fn tasks_carry_their_sla_timers_in_the_export() {
+    let harness = Harness::new(false).await;
+    let project = harness
+        .scalar("SELECT id FROM projects WHERE workspace_id = $1")
+        .await;
+    harness
+        .ok(
+            &harness.owner,
+            "PUT",
+            &harness.workspace(&format!("/projects/{project}/sla")),
+            Some(json!({"targets": [
+                {"priority": "urgent", "first_response_minutes": 30, "resolution_minutes": 240},
+            ]})),
+        )
+        .await;
+    let timed = harness.create_task("Urgent request").await;
+    let plain = harness.create_task("Plain request").await;
+    let path = harness.workspace(&format!("/tasks/{timed}"));
+    let task = harness.ok(&harness.owner, "GET", &path, None).await;
+    let task = harness
+        .ok(
+            &harness.owner,
+            "PATCH",
+            &path,
+            Some(json!({"priority": "urgent", "expected_version": task["version"]})),
+        )
+        .await;
+    assert_eq!(
+        task["sla"]["first_response"]["target_minutes"], 30,
+        "{task}"
+    );
+
+    let export_id = harness.start_export().await;
+    harness.run_export(&export_id).await;
+    let (status, bytes, _) = harness.download(&harness.owner, &export_id).await;
+    assert_eq!(status, StatusCode::OK);
+    let mut archive = Archive::new(bytes);
+    let mut found = 0;
+    for name in archive.names() {
+        if !name.starts_with("tasks/") {
+            continue;
+        }
+        let exported = archive.json(&name);
+        if exported["id"] == timed.as_str() {
+            found += 1;
+            assert_eq!(exported["sla"], task["sla"], "{exported}");
+            assert_eq!(exported["sla"]["resolution"]["state"], "running");
+        } else if exported["id"] == plain.as_str() {
+            found += 1;
+            assert_eq!(exported["sla"], Value::Null, "{exported}");
+        }
+    }
+    assert_eq!(found, 2);
+}

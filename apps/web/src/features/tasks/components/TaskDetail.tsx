@@ -61,6 +61,7 @@ import { RecurrenceEditor } from './RecurrenceEditor'
 import { TimeEntryDialog } from './TimeEntryDialog'
 import { PropertyButton, PropertyGroup } from './TaskPropertyParts'
 import { TaskFieldProperties } from './TaskFieldProperties'
+import { TaskSlaTimers } from './TaskSlaTimers'
 import { useTimeTrackingField } from '@/features/tasks/api/fields'
 
 interface TaskDetailProps {
@@ -511,6 +512,8 @@ export function TaskDetail({ task, project, state, onClose, onOpenTask, onOpenPr
                 </PopoverContent>
               </Popover>
             </PropertyGroup>
+
+            <TaskSlaTimers sla={task.sla} />
 
             <PropertyGroup title="Repeat">
               <Popover open={repeatOpen} onOpenChange={setRepeatOpen}>

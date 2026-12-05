@@ -1,3 +1,4 @@
+import { slaChip } from '@orbit/api/sla'
 import { Pressable, View } from 'react-native'
 
 import type { Person } from '../data/chat'
@@ -6,6 +7,7 @@ import type { FieldChip } from '../data/task-display'
 import { useTheme } from '../theme'
 import { Avatar, Icon, PriorityIcon, StatusIcon, Text } from '../ui'
 import { LabelPill } from './tasks/pickers'
+import { SlaRowChip } from './tasks/Sla'
 
 export interface TaskRowProps {
   task: TaskRecord
@@ -19,7 +21,7 @@ export interface TaskRowProps {
 /**
  * The web list row at phone width: the 28px select strip, priority, the tree gutter, status, title, assignee. The
  * identifier column is hidden below 480px on the web too. Custom field values wrap under the title, as the web's
- * chips would not fit beside it at phone width.
+ * chips would not fit beside it at phone width, with the SLA chip (the open timer due first) before them.
  */
 export function TaskRow({ task, status, assignee, fieldChips = [], onPress }: TaskRowProps) {
   return (
@@ -41,8 +43,9 @@ export function TaskRow({ task, status, assignee, fieldChips = [], onPress }: Ta
         <Text numberOfLines={1} className="font-noto-medium text-[13px]">
           {task.title || 'Untitled'}
         </Text>
-        {fieldChips.length > 0 ? (
+        {fieldChips.length > 0 || slaChip(task.sla, new Date()) ? (
           <View className="flex-row flex-wrap items-center gap-x-2 gap-y-1">
+            <SlaRowChip sla={task.sla} />
             {fieldChips.map((chip) => (
               <FieldValueChip key={chip.fieldId} chip={chip} />
             ))}

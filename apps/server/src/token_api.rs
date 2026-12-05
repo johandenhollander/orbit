@@ -35,7 +35,7 @@ use crate::repositories::task_recurrences::TaskRecurrence;
 use crate::repositories::tasks::{
     CommentContent, CommentRecord, CreateTask, CycleRecord, ImportedComment, ImportedTask,
     LabelRecord, MilestoneRecord, Page, ProjectRecord, SortOrder, StatusRecord, TaskChanges,
-    TaskError, TaskFilter, TaskRecord, TaskRepository, TaskSort, TaskUpdate, TokenActor,
+    TaskError, TaskFilter, TaskRecord, TaskRepository, TaskSla, TaskSort, TaskUpdate, TokenActor,
     normalize_project_key, parse_task_identifier,
 };
 use crate::repositories::workspaces::{WorkspaceError, WorkspaceRepository};
@@ -211,6 +211,10 @@ pub struct ReadTask {
     /// The source tool's ID of an imported task (`tasks:import`); `null` otherwise.
     #[schema(required = true)]
     pub external_id: Option<String>,
+    /// The task's SLA timers (first response and resolution) from its project's SLA policy;
+    /// `null` when the task has none.
+    #[schema(required = true)]
+    pub sla: Option<TaskSla>,
     /// The task's revision: an opaque number below 2^53 that changes with every change, live
     /// edits of the description included. Compare it for equality only, and send it back as
     /// `expected_version`.
@@ -285,6 +289,7 @@ impl ReadTask {
                 name: task.creator_service_account_name.unwrap_or_default(),
             }),
             external_id: task.external_id,
+            sla: task.sla,
             version: revision(task.version, task.updated_at),
         }
     }

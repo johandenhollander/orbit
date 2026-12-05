@@ -163,16 +163,28 @@ const ACTIVITY_TEXT: Record<string, string> = {
   'backup.item_restored': 'restored from a backup',
 }
 
+/** Sentence for an SLA audit event (`task.sla_warning`, `task.sla_breached`), written by Orbit itself; as on the web. */
+export function slaActivityText(action: string, metadata: Record<string, unknown>): string | null {
+  if (action !== 'task.sla_warning' && action !== 'task.sla_breached') return null
+  const timer = metadata.timer === 'resolution' ? 'resolution' : 'first response'
+  return action === 'task.sla_warning' ? `warned that the ${timer} target is due soon` : `marked the ${timer} target as breached`
+}
+
 /** Audit events to feed rows: a `task.updated` event gives one row per field, the rest one row each. */
 export function activityRows(events: readonly TaskActivityEvent[], context: ActivityContext): ActivityRow[] {
   return events.flatMap((event) => {
     const metadata = (event.metadata ?? {}) as Record<string, unknown>
-    const base = { id: event.id, actorId: event.actor_id ?? '', actorName: string(metadata.actor_service_account_name), createdAt: event.occurred_at }
+    const base = {
+      id: event.id,
+      actorId: event.actor_id ?? '',
+      actorName: string(metadata.actor_service_account_name) ?? (event.action.startsWith('task.sla_') ? 'Orbit' : undefined),
+      createdAt: event.occurred_at,
+    }
     const changes = event.action === 'task.updated' ? changeRows(metadata, context) : null
     if (changes) return changes.map((change) => ({ ...base, id: `${event.id}:${change.field}`, text: change.text, statusId: change.statusId }))
     const related = relationText(event.action, metadata, context)
     const subIssue = related ? null : subIssueText(event.action, metadata, context)
-    return [{ ...base, text: related ?? subIssue?.text ?? fieldActivityText(event.action, metadata) ?? ACTIVITY_TEXT[event.action] ?? event.action.split('.').reverse().join(' '), statusId: subIssue?.statusId }]
+    return [{ ...base, text: related ?? subIssue?.text ?? slaActivityText(event.action, metadata) ?? fieldActivityText(event.action, metadata) ?? ACTIVITY_TEXT[event.action] ?? event.action.split('.').reverse().join(' '), statusId: subIssue?.statusId }]
   })
 }
 

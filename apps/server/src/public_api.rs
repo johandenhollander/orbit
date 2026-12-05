@@ -784,6 +784,8 @@ struct StatusOut {
     /// `unstarted`, `started`, `completed`, `cancelled` or `duplicate`.
     category: String,
     position: i64,
+    /// "Waiting on customer": tasks in this status pause their SLA timers.
+    pauses_sla: bool,
     version: u64,
 }
 
@@ -797,6 +799,7 @@ impl From<StatusRecord> for StatusOut {
             color: s.color,
             category: s.category,
             position: s.position,
+            pauses_sla: s.pauses_sla,
             version: s.version,
         }
     }

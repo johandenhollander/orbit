@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 
-import { isMention, notificationCopy, notificationLine, notificationTarget } from './inbox'
+import { isMention, isSlaNotice, notificationCopy, notificationLine, notificationTarget } from './inbox'
 import type { NotificationRecord } from './orbit'
 
 const notification = (fields: Partial<NotificationRecord>): NotificationRecord => ({
@@ -63,4 +63,17 @@ test('a chat report opens the reports and names the reporter', () => {
   expect(notificationTarget(reported)).toBe('/settings/reports')
   expect(notificationCopy(reported, undefined, 'Ada')).toEqual({ title: 'Ada reported a chat message', body: 'Open the reports to see the message.' })
   expect(isMention(reported)).toBe(false)
+})
+
+test('SLA notices name the timer, open the task and have no actor prefix', () => {
+  const warning = notification({ kind: 'sla_warning', actor_user_id: 'me', task_id: 't1', sla_timer: 'first_response' })
+  expect(notificationCopy(warning, undefined, 'Me')).toEqual({ title: 'SLA at risk: First response due soon', body: 'Answer the task before its SLA target passes.' })
+  const breached = notification({ kind: 'sla_breached', actor_user_id: 'me', task_id: 't1', sla_timer: 'resolution' })
+  expect(notificationCopy(breached, undefined, 'Me').title).toBe('SLA breached: Resolution target missed')
+  expect(notificationCopy({ ...breached, sla_timer: null }, undefined, 'Me').title).toBe('SLA breached: First response target missed')
+  expect(notificationTarget(breached)).toBe('/tasks/t1')
+  expect(notificationLine(breached, 'The task was not solved within its SLA target.', 'Me')).toBe('The task was not solved within its SLA target.')
+  expect(isMention(warning)).toBe(false)
+  expect(isSlaNotice(warning) && isSlaNotice(breached)).toBe(true)
+  expect(isSlaNotice(notification({}))).toBe(false)
 })

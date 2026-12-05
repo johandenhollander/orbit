@@ -206,3 +206,78 @@ test('a project grant of projects.manage makes the settings editable for a membe
   expect(await view.findByRole('button', { name: 'Add unstarted status' })).toBeTruthy()
   expect(view.queryByText(READ_ONLY_NOTE)).toBeNull()
 }, 20000)
+
+function renderSla(viewer = workspace, calls: Array<{ method: string; path: string; body: unknown }> = [], section = 'sla') {
+  let policy = { targets: [{ priority: 'urgent', first_response_minutes: 15, resolution_minutes: 240 }] }
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const request = input as Request
+    const path = new URL(request.url).pathname
+    const method = request.method
+    if (method !== 'GET') {
+      const body = await request.json()
+      calls.push({ method, path, body })
+      if (path.endsWith('/sla')) {
+        policy = body as typeof policy
+        return Response.json(policy)
+      }
+      return Response.json({ ...status('todo', 'Todo', 'unstarted', 0), ...(body as object), version: 2 })
+    }
+    if (path.endsWith('/sla')) return Response.json(policy)
+    if (path.endsWith('/statuses')) return Response.json({ items: [status('todo', 'Todo', 'unstarted', 0), { ...status('waiting', 'Waiting on customer', 'started', 1), pauses_sla: true }, status('dup', 'Duplicate', 'duplicate', 2)], next_cursor: null })
+    if (path.endsWith('/projects')) return Response.json({ items: [project], next_cursor: null })
+    if (path.endsWith('/tasks')) return Response.json({ items: [], next_cursor: null })
+    return Response.json({ type: 'about:blank', title: 'Not found', status: 404, detail: 'missing', code: 'not_found', instance: path, request_id: 'request-1' }, { status: 404, headers: { 'content-type': 'application/problem+json' } })
+  }) as unknown as typeof fetch
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={client}>
+      <WorkspaceContext.Provider value={{ workspace: viewer, workspaces: [viewer], selectWorkspace: () => {} }}>
+        <MemoryRouter initialEntries={[`/tasks/projects/project-1/settings/${section}`]}>
+          <Routes><Route path="/tasks/projects/:projectId/settings/:section?" element={<ProjectSettingsPage />} /></Routes>
+        </MemoryRouter>
+      </WorkspaceContext.Provider>
+    </QueryClientProvider>,
+  )
+}
+
+test('the SLA page shows the saved targets and the pausing statuses, and saves edited targets with the Unsaved bar', async () => {
+  const calls: Array<{ method: string; path: string; body: unknown }> = []
+  const view = renderSla(workspace, calls)
+  const urgentFirst = await view.findByRole('textbox', { name: 'Urgent: first response target' }) as HTMLInputElement
+  expect(urgentFirst.value).toBe('15m')
+  expect((view.getByRole('textbox', { name: 'Urgent: resolution target' }) as HTMLInputElement).value).toBe('4h')
+  expect(view.getByRole('list', { name: 'Statuses that pause the SLA' }).textContent).toContain('Waiting on customer')
+
+  // an invalid time shows why and cannot be saved
+  await userEvent.type(view.getByRole('textbox', { name: 'High: first response target' }), 'soon')
+  expect(await view.findByText(/Use a time such as/)).toBeTruthy()
+  await userEvent.clear(view.getByRole('textbox', { name: 'High: first response target' }))
+  await userEvent.type(view.getByRole('textbox', { name: 'High: first response target' }), '1h')
+  await userEvent.click(await view.findByRole('button', { name: /Save/ }))
+  await waitFor(() => expect(calls.filter((call) => call.path.endsWith('/sla'))).toHaveLength(1))
+  expect(calls[0]).toEqual({
+    method: 'PUT',
+    path: '/api/v1/workspaces/workspace-1/projects/project-1/sla',
+    body: { targets: [{ priority: 'urgent', first_response_minutes: 15, resolution_minutes: 240 }, { priority: 'high', first_response_minutes: 60, resolution_minutes: null }] },
+  })
+}, 20000)
+
+test('without projects.manage the SLA targets are read-only', async () => {
+  const view = renderSla(testWorkspace('member'))
+  expect((await view.findByRole('textbox', { name: 'Urgent: first response target' })).hasAttribute('disabled')).toBe(true)
+  expect(view.getByText(READ_ONLY_NOTE)).toBeTruthy()
+}, 20000)
+
+test('the status editor saves the Pauses SLA switch, and pausing statuses carry a badge', async () => {
+  const calls: Array<{ method: string; path: string; body: unknown }> = []
+  const statuses = renderSla(workspace, calls, 'statuses')
+  expect(await statuses.findByText('Pauses SLA')).toBeTruthy()
+  fireEvent.click(statuses.getByRole('button', { name: 'Todo actions' }))
+  fireEvent.click(await statuses.findByRole('menuitem', { name: /Edit/ }, { timeout: 5000 }))
+  const toggle = await statuses.findByRole('switch', { name: 'Pauses SLA' })
+  expect(toggle.getAttribute('aria-checked')).toBe('false')
+  await userEvent.click(toggle)
+  await userEvent.click(statuses.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(calls.filter((call) => call.method === 'PATCH')).toHaveLength(1))
+  expect(calls.find((call) => call.method === 'PATCH')!.body).toMatchObject({ name: 'Todo', pauses_sla: true, expected_version: 1 })
+}, 20000)

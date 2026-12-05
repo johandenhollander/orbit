@@ -42,6 +42,8 @@ The same actions are available in the internal API under
 | `task.created` | A task is created: in the web or mobile app, through the API or MCP, or by the GitHub or Discord integration. |
 | `task.updated` | A task's fields change. Also sent when a task is restored from the trash, closed automatically with its sub-issues, moved to another parent, or marked or unmarked as a duplicate. |
 | `task.deleted` | A task moves to the trash. Trashing a task also trashes its sub-issues, and each one sends its own event. |
+| `task.sla_warning` | 80 % of an SLA target of the task passed and the timer is not met yet (see [SLA events](#tasksla_warning-and-tasksla_breached)). |
+| `task.sla_breached` | An SLA timer of the task passed its due time without being met. |
 
 Orbit sends no event when a task is deleted forever from the trash (purged).
 The `task.deleted` event was sent when the task went to the trash. Moving a
@@ -133,13 +135,13 @@ change is saved, and sends the same bytes on every retry.
 | Field | Description |
 | --- | --- |
 | `id` | The event id, as in the `webhook-id` header. |
-| `type` | `task.created`, `task.updated` or `task.deleted`. |
+| `type` | `task.created`, `task.updated`, `task.deleted`, `task.sla_warning` or `task.sla_breached`. |
 | `schema_version` | `1`. A change that removes or renames a field gets a new version. |
 | `occurred_at` | When the change was saved. |
 | `workspace_id` | The task's workspace. |
 | `resource` | `{"type": "task", "id": …}`. |
 | `actor` | Who made the change. `user_id` is `null` for a service-account token and for automatic changes. `api_token_id` is set for a change made with an API token or MCP; `service_account_id` and `service_account_name` for a service-account token. |
-| `origin.action` | What happened in Orbit, such as `task.created`, `task.updated`, `task.restored`, `task.auto_closed`, `task.parent_changed`, `task.marked_duplicate`, `task.unmarked_duplicate` or `task.deleted`. |
+| `origin.action` | What happened in Orbit, such as `task.created`, `task.updated`, `task.restored`, `task.auto_closed`, `task.parent_changed`, `task.marked_duplicate`, `task.unmarked_duplicate`, `task.deleted`, `task.sla_warning` or `task.sla_breached`. |
 | `data` | Depends on the type (see below). |
 
 ### `task.created` and `task.updated`
@@ -211,6 +213,30 @@ sending events to this webhook until it moves back.
 
 A restore from the trash sends `task.updated` with
 `"changes": {"deleted_at": true}`.
+
+### `task.sla_warning` and `task.sla_breached`
+
+A project's SLA policy gives each priority a first-response and a resolution
+target. Orbit checks the timers of its tasks every minute. It sends
+`task.sla_warning` once when 80 % of a target passed, and `task.sla_breached`
+once when the due time passed, while the timer is not met and the task is not
+in a status that pauses SLAs. A breach found before any warning sends only
+`task.sla_breached`. A timer that is met after its due time is breached too,
+but sends no event; the task's `sla` shows it.
+
+`actor.user_id` is `null`: no member made the change. `data.task` is the task as
+in `task.updated`, with its timers in `sla`, and `data.sla` names the timer:
+
+```json
+{
+  "project_id": "0199f0a2-1c3d-7e4f-8a5b-222222222222",
+  "task": { "id": "019a7c2d-0e1f-7a2b-8c3d-4e5f6a7b8c9d", "identifier": "ENG-12", "sla": { "…": "…" } },
+  "sla": { "timer": "first_response", "due_at": "2026-12-05T10:30:00.000Z" }
+}
+```
+
+`timer` is `first_response` or `resolution`. A priority change or a project move
+computes the due time again, so a timer can warn again with a later `due_at`.
 
 ### Task version
 

@@ -31,6 +31,7 @@ mod fields;
 mod github_links;
 mod milestones;
 mod project_icons;
+pub mod sla;
 
 pub use project_icons::{ProjectIconError, project_icon_url};
 
@@ -43,6 +44,7 @@ pub use fields::{
 pub(super) use fields::time_tracking_on;
 pub use github_links::GithubLink;
 pub use milestones::{MilestoneChanges, MilestoneRecord};
+pub use sla::{ProjectSla, SlaScanner, SlaTarget, TaskSla};
 
 /// The largest task estimate, in points.
 pub const MAX_ESTIMATE: i64 = 1_000;
@@ -127,6 +129,8 @@ pub struct StatusRecord {
     pub color: String,
     pub category: String,
     pub position: i64,
+    /// "Waiting on customer": while a task is in this status, its SLA timers stand still.
+    pub pauses_sla: bool,
     pub version: u64,
 }
 
@@ -224,6 +228,10 @@ pub struct TaskRecord {
     /// The task's custom field values (by field id), also of fields its project does not show;
     /// options removed from a field are left out.
     pub field_values: Vec<TaskFieldValue>,
+    /// The task's SLA timers (first response and resolution) from its project's SLA policy; null
+    /// when the task has none.
+    #[schema(required = true)]
+    pub sla: Option<TaskSla>,
     /// `GET /tasks/{id}` only: visible ancestors, root first.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ancestors: Option<Vec<TaskRef>>,
@@ -301,7 +309,7 @@ pub struct NotificationRecord {
     /// description), `page_comment_mentioned`, `page_mentioned` (an @mention in a page body) or
     /// `chat_mentioned` (a chat message), `import_finished` (a long import ended), `chat_reported` (a member
     /// reported a chat message), or a GitHub pull request notice: `github_review_requested`, `github_review`,
-    /// `github_merged`.
+    /// `github_merged`, or an SLA notice about the task: `sla_warning`, `sla_breached`.
     pub kind: String,
     /// Set for task notifications.
     #[schema(value_type = Option<String>)]
@@ -343,6 +351,9 @@ pub struct NotificationRecord {
     /// The report of a `chat_reported` notification (a member reported a chat message).
     #[schema(value_type = Option<String>)]
     pub chat_report_id: Option<Id>,
+    /// The timer of an `sla_warning` (80 % of the target passed) or `sla_breached` notification:
+    /// `first_response` or `resolution`.
+    pub sla_timer: Option<String>,
     /// The current status of a task notification's task (name, color and category: `unstarted`, `started`,
     /// `completed`, `cancelled` or `duplicate`), so the inbox shows which tasks are done.
     pub task_status_name: Option<String>,
@@ -1563,7 +1574,7 @@ impl TaskRepository {
         let fingerprint = format!("statuses:{project_id}");
         let after = cursor_i64_pair(cursor, &fingerprint)?;
         let mut query = SqlBuilder::new(
-            "SELECT id, workspace_id, project_id, name, description, color, category, position, version \
+            "SELECT id, workspace_id, project_id, name, description, color, category, position, pauses_sla, version \
              FROM task_statuses WHERE workspace_id = ",
         );
         query
@@ -1607,6 +1618,7 @@ impl TaskRepository {
         color: String,
         category: String,
         position: Option<i64>,
+        pauses_sla: bool,
         request_id: &str,
         now: TimestampMillis,
     ) -> Result<StatusRecord, TaskError> {
@@ -1617,8 +1629,8 @@ impl TaskRepository {
         let mut tx = self.database.immediate_transaction().await?;
         require_manager_tx(&mut tx, workspace_id, project_id, actor_id).await?;
         let position = match position { Some(value) => value, None => sqlx::query_scalar::<_, i64>("SELECT COALESCE(MAX(position) + 1, 0) FROM task_statuses WHERE workspace_id = $1 AND project_id = $2").bind(workspace_id.to_string()).bind(project_id.to_string()).fetch_one(&mut *tx).await? };
-        sqlx::query("INSERT INTO task_statuses (id, workspace_id, project_id, name, description, color, category, position, version, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 0, $9, $10)")
-            .bind(id.to_string()).bind(workspace_id.to_string()).bind(project_id.to_string()).bind(&name).bind(&description).bind(&color).bind(&category).bind(position).bind(now.as_millis()).bind(now.as_millis()).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO task_statuses (id, workspace_id, project_id, name, description, color, category, position, version, created_at, updated_at, pauses_sla) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 0, $9, $10, $11)")
+            .bind(id.to_string()).bind(workspace_id.to_string()).bind(project_id.to_string()).bind(&name).bind(&description).bind(&color).bind(&category).bind(position).bind(now.as_millis()).bind(now.as_millis()).bind(i64::from(pauses_sla)).execute(&mut *tx).await?;
         record_mutation(
             &mut tx,
             workspace_id,
@@ -1640,6 +1652,7 @@ impl TaskRepository {
             color,
             category,
             position,
+            pauses_sla,
             version: 0,
         })
     }
@@ -1656,6 +1669,7 @@ impl TaskRepository {
         color: String,
         category: String,
         position: i64,
+        pauses_sla: Option<bool>,
         expected_version: u64,
         request_id: &str,
         now: TimestampMillis,
@@ -1663,14 +1677,15 @@ impl TaskRepository {
         let mut tx = self.database.immediate_transaction().await?;
         require_manager_tx(&mut tx, workspace_id, project_id, actor_id).await?;
         let current = status_in_tx(&mut tx, workspace_id, project_id, status_id).await?;
+        let pauses_sla = pauses_sla.unwrap_or(current.pauses_sla);
         check_version(expected_version, current.version, &current)?;
         let duplicate = StatusCategory::Duplicate.as_str();
         if (current.category == duplicate) != (category == duplicate) {
             return Err(TaskError::Invalid { field: "category" });
         }
         let description = description.unwrap_or_else(|| current.description.clone());
-        sqlx::query("UPDATE task_statuses SET name = $1, description = $2, color = $3, category = $4, position = $5, version = version + 1, updated_at = $6 WHERE id = $7 AND workspace_id = $8 AND project_id = $9 AND version = $10")
-            .bind(&name).bind(&description).bind(&color).bind(&category).bind(position).bind(now.as_millis()).bind(status_id.to_string()).bind(workspace_id.to_string()).bind(project_id.to_string()).bind(expected_version as i64).execute(&mut *tx).await?;
+        sqlx::query("UPDATE task_statuses SET name = $1, description = $2, color = $3, category = $4, position = $5, version = version + 1, updated_at = $6, pauses_sla = $11 WHERE id = $7 AND workspace_id = $8 AND project_id = $9 AND version = $10")
+            .bind(&name).bind(&description).bind(&color).bind(&category).bind(position).bind(now.as_millis()).bind(status_id.to_string()).bind(workspace_id.to_string()).bind(project_id.to_string()).bind(expected_version as i64).bind(i64::from(pauses_sla)).execute(&mut *tx).await?;
         // The completed_at triggers (0033) only see status_id changes: a category change moves
         // every task in the status into or out of done here, as of now.
         let done = |category: &str| category == "completed" || category == "cancelled";
@@ -1683,6 +1698,12 @@ impl TaskRepository {
             .bind(status_id.to_string())
             .execute(&mut *tx)
             .await?;
+        }
+        // The SLA timers of the status's tasks follow a new category or pause flag, as of now.
+        if done(&current.category) != done(&category) || current.pauses_sla != pauses_sla {
+            let closed = done(&category) || category == StatusCategory::Duplicate.as_str();
+            sla::sync_status_in_tx(&mut tx, workspace_id, status_id, pauses_sla, closed, now)
+                .await?;
         }
         record_mutation(
             &mut tx,
@@ -1702,6 +1723,7 @@ impl TaskRepository {
             color,
             category,
             position,
+            pauses_sla,
             version: current.version + 1,
             ..current
         })
@@ -2378,6 +2400,10 @@ impl TaskRepository {
             now,
         )
         .await?;
+        // An import copies another tool's task: its SLA, if any, was kept there.
+        if interactive && !self.importing {
+            sla::start_in_tx(&mut tx, id, now).await?;
+        }
         let notifies = interactive && self.notifies();
         if let Some(blocks) = blocks.as_ref().filter(|_| notifies) {
             // everyone the new description mentions is newly mentioned
@@ -2553,6 +2579,8 @@ impl TaskRepository {
                 ).bind(&issue.title).bind(&issue.description).bind(&issue_url).bind(&status_id).bind(now.as_millis())
                     .bind(task_id.to_string()).bind(workspace_id.to_string())
                     .bind(&issue.title).bind(&issue.description).bind(&issue_url).bind(&status_id).execute(&mut *tx).await?;
+            // The issue's state can close or reopen the task.
+            sla::sync_in_tx(&mut tx, task_id, now).await?;
             if let Some(parent_id) = orphaned_from {
                 // The UPDATE above always ran (the task was in the trash) and bumped the version.
                 sqlx::query("UPDATE tasks SET parent_task_id = NULL WHERE id = $1")
@@ -2825,6 +2853,8 @@ impl TaskRepository {
         sqlx::query("INSERT INTO integration_events (workspace_id, provider, external_event_id, payload_hash, task_id, created_at) VALUES ($1, 'discord', $2, $3, $4, $5)")
             .bind(workspace_id.to_string()).bind(&input.event_id).bind(input.payload_hash.to_vec()).bind(task_id.to_string()).bind(now.as_millis())
             .execute(&mut *tx).await?;
+        // Its priority is `none` today, so this starts no timer; it keeps the rule in one place.
+        sla::start_in_tx(&mut tx, task_id, now).await?;
         record_principal_mutation(
             &mut tx,
             workspace_id,
@@ -2885,6 +2915,7 @@ impl TaskRepository {
             request_id,
             now,
             self.notifies(),
+            !self.importing,
         )
         .await?;
         if let (Some(collab), Some(blocks)) = (collab.as_mut(), &blocks) {
@@ -2993,6 +3024,7 @@ impl TaskRepository {
                 request_id,
                 now,
                 false,
+                false,
             )
             .await
             {
@@ -3095,6 +3127,7 @@ impl TaskRepository {
                 request_id,
                 now,
                 self.notifies(),
+                !self.importing,
             )
             .await?;
             if let (Some(collab), Some(blocks)) = (collabs.get_mut(&update.id), &blocks) {
@@ -3552,7 +3585,7 @@ impl TaskRepository {
         };
         let pool = self.database.pool();
         let status = status_from_row(
-            sqlx::query("SELECT id, workspace_id, project_id, name, description, color, category, position, version FROM task_statuses WHERE id = $1")
+            sqlx::query("SELECT id, workspace_id, project_id, name, description, color, category, position, pauses_sla, version FROM task_statuses WHERE id = $1")
                 .bind(task.status_id.to_string())
                 .fetch_one(pool)
                 .await?,
@@ -3600,7 +3633,7 @@ impl TaskRepository {
             None => None,
         };
         let statuses = sqlx::query(
-            "SELECT id, workspace_id, project_id, name, description, color, category, position, version \
+            "SELECT id, workspace_id, project_id, name, description, color, category, position, pauses_sla, version \
              FROM task_statuses WHERE project_id = $1 ORDER BY position, id",
         )
         .bind(project_id.to_string())
@@ -3892,6 +3925,16 @@ impl TaskRepository {
             return Err(TaskError::Conflict);
         }
         inserted?;
+        // A comment that a member wrote themselves (not an import, not a service account) can be
+        // the task's first response.
+        let written = !self.importing
+            && service_account.is_none()
+            && source.author_id.is_none()
+            && source.created_at.is_none()
+            && source.external_id.is_none();
+        if written && !body.trim().is_empty() {
+            sla::first_response_in_tx(tx, task_id, author_id, &actor, now).await?;
+        }
         if self.notifies() {
             notify_users(
                 tx,
@@ -4267,6 +4310,7 @@ pub(super) async fn update_task_in_tx(
     request_id: &str,
     now: TimestampMillis,
     notify: bool,
+    starts_sla: bool,
 ) -> Result<Option<Vec<Value>>, TaskError> {
     let current = task_in_tx(tx, scope, workspace_id, update.id, false).await?;
     check_version(update.expected_version, current.version, &current)?;
@@ -4461,6 +4505,16 @@ pub(super) async fn update_task_in_tx(
     sqlx::query("UPDATE tasks SET project_id = $1, number = CASE WHEN project_id = $2 THEN number ELSE NULL END, status_id = $3, title = $4, description = $5, source_url = $6, priority = $7, position = $8, due_start_at = $9, due_at = $10, parent_task_id = $11, version = version + 1, updated_at = $12, milestone_id = $16, cycle_id = $17, estimate = $18 WHERE id = $13 AND workspace_id = $14 AND deleted_at IS NULL AND version = $15")
         .bind(project_id.to_string()).bind(project_id.to_string()).bind(status_id.to_string()).bind(&title).bind(&description).bind(&source_url).bind(&priority).bind(position).bind(due_start_at.map(TimestampMillis::as_millis)).bind(due_at.map(TimestampMillis::as_millis)).bind(parent_task_id.map(|id| id.to_string())).bind(now.as_millis()).bind(update.id.to_string()).bind(workspace_id.to_string()).bind(update.expected_version as i64)
         .bind(milestone_id.map(|id| id.to_string())).bind(cycle_id.map(|id| id.to_string())).bind(estimate).execute(&mut **tx).await?;
+    // A new priority or project recomputes the SLA timers; a new status pauses, resumes, meets or
+    // reopens them.
+    sla::after_update_in_tx(
+        tx,
+        update.id,
+        priority != current.priority || moves_project,
+        starts_sla,
+        now,
+    )
+    .await?;
     if let Some(rule) = update.changes.recurrence {
         task_recurrences::set_in_tx(tx, workspace_id, update.id, actor_id, rule, due_at, now)
             .await?;
@@ -5773,7 +5827,7 @@ async fn status_in_tx(
     project_id: Id,
     status_id: Id,
 ) -> Result<StatusRecord, TaskError> {
-    let row = sqlx::query("SELECT id, workspace_id, project_id, name, description, color, category, position, version FROM task_statuses WHERE id = $1 AND workspace_id = $2 AND project_id = $3")
+    let row = sqlx::query("SELECT id, workspace_id, project_id, name, description, color, category, position, pauses_sla, version FROM task_statuses WHERE id = $1 AND workspace_id = $2 AND project_id = $3")
         .bind(status_id.to_string()).bind(workspace_id.to_string()).bind(project_id.to_string()).fetch_optional(&mut **tx).await?.ok_or(TaskError::NotFound)?;
     status_from_row(row)
 }
@@ -5940,6 +5994,7 @@ fn status_from_row(row: sqlx::any::AnyRow) -> Result<StatusRecord, TaskError> {
         color: row.get("color"),
         category: row.get("category"),
         position: row.get("position"),
+        pauses_sla: row.get::<bool, _>("pauses_sla"),
         version: parse_version(row.get("version"))?,
     })
 }
@@ -6126,7 +6181,7 @@ fn task_columns(backend: Backend, rich: bool, scope: ProjectScope) -> String {
           JOIN task_statuses AS child_status ON child_status.id = child.status_id \
           WHERE child.parent_task_id = tasks.id AND child.deleted_at IS NULL \
           AND child_project.deleted_at IS NULL AND {visible_child} \
-          AND child_status.category IN ('completed', 'cancelled', 'duplicate')) AS sub_issue_closed_count",
+          AND child_status.category IN ('completed', 'cancelled', 'duplicate')) AS sub_issue_closed_count, {}",
         if rich {
             "tasks.description_json"
         } else {
@@ -6137,7 +6192,11 @@ fn task_columns(backend: Backend, rich: bool, scope: ProjectScope) -> String {
             task_recurrences::json_subquery(open, close)
         },
         duplicate_of_subquery(backend, scope, "tasks.id"),
-        sub_issues::parent_subquery(backend, scope, "tasks.parent_task_id")
+        sub_issues::parent_subquery(backend, scope, "tasks.parent_task_id"),
+        {
+            let (open, close) = json_object_sql(backend);
+            sla::task_columns_sql(open, close)
+        }
     )
 }
 
@@ -6235,6 +6294,7 @@ fn task_record_from_row(
         sub_issue_count: row.get("sub_issue_count"),
         sub_issue_closed_count: row.get("sub_issue_closed_count"),
         field_values: Vec::new(),
+        sla: sla::from_task_row(&row),
         ancestors: None,
         trashed_descendant_count: None,
     })
@@ -6248,7 +6308,7 @@ fn optional_id(value: Option<String>) -> Result<Option<Id>, TaskError> {
 const NOTIFICATION_COLUMNS: &str = "id, workspace_id, recipient_user_id, actor_user_id, kind, task_id, comment_id, \
      page_id, page_thread_id, page_comment_id, page_block_id, chat_conversation_id, chat_message_id, import_source, \
      import_id, import_status, github_repository, github_pull_number, github_actor_login, github_review_state, \
-     chat_report_id, read_at, created_at, \
+     chat_report_id, sla_timer, read_at, created_at, \
      (SELECT s.name FROM tasks t JOIN task_statuses s ON s.id = t.status_id WHERE t.id = notifications.task_id) AS task_status_name, \
      (SELECT s.color FROM tasks t JOIN task_statuses s ON s.id = t.status_id WHERE t.id = notifications.task_id) AS task_status_color, \
      (SELECT s.category FROM tasks t JOIN task_statuses s ON s.id = t.status_id WHERE t.id = notifications.task_id) AS task_status_category";
@@ -6276,6 +6336,7 @@ fn notification_from_row(row: sqlx::any::AnyRow) -> Result<NotificationRecord, T
         github_actor_login: row.get("github_actor_login"),
         github_review_state: row.get("github_review_state"),
         chat_report_id: optional_id(row.get("chat_report_id"))?,
+        sla_timer: row.get("sla_timer"),
         task_status_name: row.get("task_status_name"),
         task_status_color: row.get("task_status_color"),
         task_status_category: row.get("task_status_category"),

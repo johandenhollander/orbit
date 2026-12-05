@@ -42,6 +42,8 @@ pub(super) struct CreateStatusBody {
     description: Option<String>,
     /// The place in the board order (0 is first); after the last status when unset.
     position: Option<i64>,
+    /// "Waiting on customer": tasks in this status pause their SLA timers. Default `false`.
+    pauses_sla: Option<bool>,
 }
 
 /// A missing field keeps its value. The project's Duplicate status cannot change its category,
@@ -61,6 +63,8 @@ pub(super) struct UpdateStatusBody {
     /// Up to 20,000 characters.
     description: Option<String>,
     position: Option<i64>,
+    /// Tasks in this status pause their SLA timers.
+    pauses_sla: Option<bool>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -148,6 +152,7 @@ pub(super) async fn create_status(
             color: body.color,
             description: body.description,
             position: body.position,
+            pauses_sla: body.pauses_sla,
         };
         api.create_status(project, status)
             .await
@@ -188,6 +193,7 @@ pub(super) async fn update_status(
             color: body.color,
             description: body.description,
             position: body.position,
+            pauses_sla: body.pauses_sla,
         };
         api.update_status(project, status, body.expected_version, patch)
             .await

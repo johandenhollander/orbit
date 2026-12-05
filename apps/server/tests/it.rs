@@ -114,6 +114,7 @@ mod push_api;
 mod realtime;
 mod shortcuts_api;
 mod sign_in_providers_api;
+mod sla_api;
 mod storage_api;
 mod task_collab_api;
 mod task_fields_tokens;

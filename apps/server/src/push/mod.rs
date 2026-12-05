@@ -1065,7 +1065,7 @@ impl PushService {
              notifications.actor_user_id, user_avatars.updated_at AS avatar_updated_at, \
              users.display_name AS actor, tasks.title AS task_title, pages.title AS page_title, \
              notifications.github_repository, notifications.github_pull_number, notifications.github_actor_login, \
-             notifications.github_review_state, \
+             notifications.github_review_state, notifications.sla_timer, \
              CASE WHEN notifications.task_id IS NULL OR {} THEN 1 ELSE 0 END AS visible \
              FROM notifications JOIN users ON users.id = notifications.actor_user_id \
              LEFT JOIN user_avatars ON user_avatars.user_id = users.id \
@@ -1123,6 +1123,19 @@ impl PushService {
                     format!("{actor} mentioned you in a page"),
                     subject("page_title"),
                 ),
+                // SLA notices follow the "Assigned to you" preference: they go to the assignees.
+                kind @ ("sla_warning" | "sla_breached") => {
+                    let timer = match row.get::<Option<String>, _>("sla_timer").as_deref() {
+                        Some("first_response") => "First response",
+                        _ => "Resolution",
+                    };
+                    let title = if kind == "sla_warning" {
+                        format!("{timer} due soon")
+                    } else {
+                        format!("{timer} overdue")
+                    };
+                    (PushKind::TaskAssigned, title, subject("task_title"))
+                }
                 "github_review_requested" | "github_review" | "github_merged" => {
                     let who: String = row.get::<Option<String>, _>("github_actor_login").unwrap_or_default();
                     let title = match (row.get::<String, _>("kind").as_str(), row.get::<Option<String>, _>("github_review_state").as_deref()) {

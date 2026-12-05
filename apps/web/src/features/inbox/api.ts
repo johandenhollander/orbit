@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { pullPath, type PullRef } from '@orbit/api/github'
+import { slaNoticeCopy } from '@orbit/api/sla'
 import { apiClient } from '@/api/client'
 import { queryKeys } from '@/api/queryKeys'
 import {
@@ -163,10 +164,11 @@ export function notificationTarget(notification: NotificationRecord): string | n
   return notification.task_id ? taskPath({ id: notification.task_id }) : null
 }
 
-/** The second line of a notice: the Orbit actor and the body. Imports are the user's own, and a GitHub notice names
- *  the GitHub account in its title (it may have no Orbit account), so those show the body alone. */
+/** The second line of a notice: the Orbit actor and the body. Imports are the user's own, a GitHub notice names
+ *  the GitHub account in its title (it may have no Orbit account), and an SLA notice comes from Orbit itself, so those
+ *  show the body alone. */
 export function notificationLine(notification: NotificationRecord, body: string, actorName: string | undefined): string {
-  if (!actorName || notification.import_id || notification.kind.startsWith('github_')) return body
+  if (!actorName || notification.import_id || notification.kind.startsWith('github_') || isSlaNotice(notification)) return body
   return `${actorName} · ${body}`
 }
 
@@ -175,6 +177,11 @@ export function notificationTaskStatus(notification: NotificationRecord) {
   const { task_status_name: name, task_status_color: color, task_status_category: category } = notification
   if (!name || !color || !category) return undefined
   return { name, color, category: category as StatusCategory, done: category === 'completed' || category === 'cancelled' || category === 'duplicate' }
+}
+
+/** An SLA warning or breach: a system notice about a task, with the recipient as its actor. */
+export function isSlaNotice(notification: NotificationRecord): boolean {
+  return notification.kind === 'sla_warning' || notification.kind === 'sla_breached'
 }
 
 /** Mentions in task comments and descriptions, page comments, page bodies and chat. */
@@ -194,6 +201,9 @@ export function notificationCopy(notification: NotificationRecord, pageTitle?: s
     if (notification.github_review_state === 'approved') return { title: `${who} approved your pull request`, body }
     if (notification.github_review_state === 'changes_requested') return { title: `${who} requested changes`, body }
     return { title: `${who} commented on your pull request`, body }
+  }
+  if (notification.kind === 'sla_warning' || notification.kind === 'sla_breached') {
+    return slaNoticeCopy(notification.kind, notification.sla_timer)
   }
   if (notification.kind === 'import_finished') {
     const name = IMPORTS[notification.import_source ?? '']?.name ?? 'An'

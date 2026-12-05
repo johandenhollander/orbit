@@ -66,6 +66,7 @@ use crate::repositories::mail::{
 };
 use crate::repositories::page_files::PageFileRepository;
 use crate::repositories::tasks::TaskRepository;
+use crate::repositories::tasks::sla::{self, SlaScanner};
 use crate::repositories::workspaces::WorkspaceRepository;
 use crate::router::{ApiRoutes, production_router};
 use crate::socket_ticket::SocketTickets;
@@ -1565,6 +1566,26 @@ async fn initialize_production_services(
         .and_then(|worker| crate::workspace_export::register_job(worker, workspace_exports))
         .and_then(|worker| crate::import_people::register_job(worker, database.clone()))
         .and_then(|worker| crate::webhooks::delivery::register_job(worker, webhooks))
+        .and_then(|worker| {
+            let scanner = SlaScanner::new(database.clone());
+            let database = database.clone();
+            worker.with_handler(maintenance_kind(sla::SCAN_JOB), move |_| {
+                let scanner = scanner.clone();
+                let database = database.clone();
+                async move {
+                    let now = database
+                        .database_now()
+                        .await
+                        .map_err(|error| JobError::Retryable(error.to_string()))?;
+                    // A lock timeout or a passing database error waits for the next minute.
+                    scanner
+                        .scan(now)
+                        .await
+                        .map(|_| ())
+                        .map_err(|error| JobError::Retryable(error.to_string()))
+                }
+            })
+        })
         .and_then(|worker| match billing {
             Some(billing) => crate::billing::register_jobs(worker, billing),
             None => Ok(worker),
@@ -1646,6 +1667,14 @@ async fn initialize_production_services(
         &scheduler,
         MAIL_CERTIFICATE_RENEW,
         Duration::from_secs(24 * 60 * 60),
+        now,
+    )
+    .await?;
+    // SLA warnings and breaches, every minute.
+    ensure_schedule(
+        &scheduler,
+        sla::SCAN_JOB,
+        Duration::from_millis(sla::SCAN_INTERVAL_MS.unsigned_abs()),
         now,
     )
     .await?;

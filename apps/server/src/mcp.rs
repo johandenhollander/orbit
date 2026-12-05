@@ -499,6 +499,8 @@ struct CreateStatusArgs {
     description: Option<String>,
     /// The place in the board order (0 is first). Default: after the last status.
     position: Option<i64>,
+    /// "Waiting on customer": tasks in this status pause their SLA timers. Default: false.
+    pauses_sla: Option<bool>,
 }
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -517,6 +519,8 @@ struct UpdateStatusArgs {
     description: Option<String>,
     /// The place in the board order (0 is first).
     position: Option<i64>,
+    /// Tasks in this status pause their SLA timers.
+    pauses_sla: Option<bool>,
 }
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -1340,6 +1344,7 @@ impl TaskTools {
                     color: a.color,
                     category: Some(a.category),
                     position: a.position,
+                    pauses_sla: a.pauses_sla,
                 };
                 api.create_status(parse_id(&a.project_id)?, status)
                     .await
@@ -1353,6 +1358,7 @@ impl TaskTools {
                     color: a.color,
                     category: a.category,
                     position: a.position,
+                    pauses_sla: a.pauses_sla,
                 };
                 api.update_status(
                     parse_id(&a.project_id)?,

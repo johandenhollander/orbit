@@ -73,6 +73,9 @@ export const queryKeys = {
     [...workspace(workspaceId), 'projects', projectId, 'statuses'] as const,
   projectMembers: (workspaceId: string, projectId: string) =>
     [...workspace(workspaceId), 'projects', projectId, 'members'] as const,
+  /** The project's SLA targets per priority. */
+  projectSla: (workspaceId: string, projectId: string) =>
+    [...workspace(workspaceId), 'projects', projectId, 'sla'] as const,
   /** Their task counts change with every task write: refetch them with `tasks.all`. */
   milestones: (workspaceId: string, projectId: string) =>
     [...workspace(workspaceId), 'projects', projectId, 'milestones'] as const,

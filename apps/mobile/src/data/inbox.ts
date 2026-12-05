@@ -1,3 +1,5 @@
+import { slaNoticeCopy } from '@orbit/api/sla'
+
 import type { NotificationRecord } from './orbit'
 import { pullRoute } from './pull-route'
 
@@ -19,10 +21,14 @@ export function notificationTarget(notification: NotificationRecord): string | n
   return notification.task_id ? `/tasks/${notification.task_id}` : null
 }
 
-/** The second line of a notice (the web's `notificationLine`): the Orbit actor and the body, except for imports (the
- *  user's own) and GitHub notices (their title names the GitHub account, which may have no Orbit account). */
+/** An SLA notice (`sla_warning`, `sla_breached`): a system notice whose actor is the reader. */
+export const isSlaNotice = (notification: NotificationRecord) => notification.kind === 'sla_warning' || notification.kind === 'sla_breached'
+
+/** The second line of a notice (the web's `notificationLine`): the Orbit actor and the body, except for imports and
+ *  SLA notices (the system's, with the reader as actor) and GitHub notices (their title names the GitHub account,
+ *  which may have no Orbit account). */
 export function notificationLine(notification: NotificationRecord, body: string, actorName: string | undefined): string {
-  if (!actorName || notification.import_id || notification.kind.startsWith('github_')) return body
+  if (!actorName || notification.import_id || isSlaNotice(notification) || notification.kind.startsWith('github_')) return body
   return `${actorName} · ${body}`
 }
 
@@ -53,6 +59,9 @@ export function notificationCopy(notification: NotificationRecord, pageTitle: st
     return { title: `${who} commented on your pull request`, body }
   }
   switch (notification.kind) {
+    case 'sla_warning':
+    case 'sla_breached':
+      return slaNoticeCopy(notification.kind, notification.sla_timer)
     case 'import_finished': {
       const name = IMPORT_NAMES[notification.import_source ?? ''] ?? 'An'
       return notification.import_status === 'failed'

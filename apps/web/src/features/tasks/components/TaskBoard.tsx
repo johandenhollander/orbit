@@ -27,7 +27,8 @@ import { SubIssueProgress, completedStatusColor } from './SubIssueProgress'
 import { LabelPill } from './TaskLabels'
 import { NestChip } from './NestChip'
 import { TaskPickerDialog } from './TaskPickerDialog'
-import { CustomFieldChip, CycleChip, DateStamp, EstimateChip, MilestoneChip, MilestoneLate, ProjectChip } from './TaskPropertyChips'
+import { CustomFieldChip, CycleChip, DateStamp, EstimateChip, MilestoneChip, MilestoneLate, ProjectChip, SlaChip } from './TaskPropertyChips'
+import { hasSlaChip } from '@/features/tasks/slaLib'
 import { taskFieldValue } from '@/features/tasks/fieldsLib'
 import { DueDatePicker } from './DueDatePicker'
 import { StatusPicker } from './StatusPicker'
@@ -152,7 +153,8 @@ export function TaskBoard({ tasks, users, labels, statuses, projects, taskFields
     const cycle = has('cycle') && task.cycleId ? cycleById.get(task.cycleId) : undefined
     const showEstimate = has('estimate') && task.estimate != null
     const showFields = customFields.some((field) => taskFieldValue(task, field.id) !== undefined)
-    const showMeta = showProgress || has('project') || Boolean(milestone) || Boolean(cycle) || showEstimate || showDue || has('created') || has('updated') || showFields
+    const showSla = hasSlaChip(task)
+    const showMeta = showProgress || has('project') || Boolean(milestone) || Boolean(cycle) || showEstimate || showSla || showDue || has('created') || has('updated') || showFields
     return (
       <article
         data-board-card
@@ -238,6 +240,7 @@ export function TaskBoard({ tasks, users, labels, statuses, projects, taskFields
             <MilestoneChip milestone={milestone} />
             <CycleChip cycle={cycle} />
             {showEstimate ? <EstimateChip task={task} /> : null}
+            {showSla ? <SlaChip task={task} /> : null}
             {showDue ? <DueDatePicker task={task} status={status} /> : null}
             {has('created') ? <DateStamp property="created" iso={task.createdAt} /> : null}
             {has('updated') ? <DateStamp property="updated" iso={task.updatedAt} /> : null}

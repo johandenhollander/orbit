@@ -396,6 +396,8 @@ pub(super) async fn spawn_next_in_tx(
             actor.now,
         )
         .await?;
+        // The next occurrence is a new task: its SLA timers start.
+        super::tasks::sla::start_in_tx(tx, next_id, actor.now).await?;
         sqlx::query("UPDATE tasks SET recurrence_next_id = $1 WHERE id = $2")
             .bind(next_id.to_string())
             .bind(closed_id.to_string())

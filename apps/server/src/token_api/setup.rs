@@ -5,7 +5,8 @@ use orbit_platform::{Id, TimestampMillis};
 use super::{Authorized, Result, TokenApiError, valid_color, valid_name};
 use crate::repositories::api_tokens::ApiTokenScope;
 use crate::repositories::tasks::{
-    LabelRecord, ProjectAutomationPatch, ProjectRecord, StatusRecord, TaskError,
+    LabelRecord, ProjectAutomationPatch, ProjectRecord, ProjectSla, SlaTarget, StatusRecord,
+    TaskError,
 };
 use crate::task_import::category_color;
 
@@ -19,9 +20,48 @@ pub struct StatusPatch {
     pub color: Option<String>,
     pub category: Option<String>,
     pub position: Option<i64>,
+    /// Tasks in the status pause their SLA timers; `None` keeps the flag (off for a new status).
+    pub pauses_sla: Option<bool>,
 }
 
 impl Authorized<'_> {
+    /// The SLA policy of an approved project.
+    pub async fn project_sla(&self, project_id: Id) -> Result<ProjectSla> {
+        self.need(ApiTokenScope::TasksRead)?;
+        if !self.approved(project_id) {
+            return Err(TokenApiError::NotAvailable);
+        }
+        let p = self.principal;
+        Ok(self
+            .granted()
+            .project_sla(p.workspace_id, project_id, p.actor_id)
+            .await?)
+    }
+
+    /// Replaces the SLA policy of an approved project; an empty list removes it.
+    pub async fn set_project_sla(
+        &self,
+        project_id: Id,
+        targets: Vec<SlaTarget>,
+    ) -> Result<ProjectSla> {
+        self.need(ApiTokenScope::TasksWrite)?;
+        if !self.approved(project_id) {
+            return Err(TokenApiError::NotAvailable);
+        }
+        let p = self.principal;
+        Ok(self
+            .granted()
+            .set_project_sla(
+                p.workspace_id,
+                project_id,
+                p.actor_id,
+                targets,
+                self.request_id,
+                TimestampMillis::now(),
+            )
+            .await?)
+    }
+
     /// Renames or recolors an approved project; `None` keeps the value.
     pub async fn update_project(
         &self,
@@ -89,6 +129,7 @@ impl Authorized<'_> {
                 color,
                 category,
                 status.position,
+                status.pauses_sla.unwrap_or(false),
                 self.request_id,
                 TimestampMillis::now(),
             )
@@ -135,6 +176,7 @@ impl Authorized<'_> {
                 valid_color(patch.color, &current.color)?,
                 category,
                 patch.position.unwrap_or(current.position),
+                patch.pauses_sla,
                 expected_version,
                 self.request_id,
                 TimestampMillis::now(),

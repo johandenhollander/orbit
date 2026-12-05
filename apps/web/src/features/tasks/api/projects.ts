@@ -15,6 +15,8 @@ import {
   listTrashedProjectTasks,
   getTrashedProject,
   getProjectOrder,
+  getProjectSla,
+  setProjectSla,
   putProjectOrder,
   listStatuses,
   purgeProject,
@@ -28,6 +30,7 @@ import {
 } from '@orbit/api/generated/sdk.gen'
 import type {
   ProjectRecord,
+  ProjectSla,
   ProjectUpdateBody,
   ReorderItem,
   StatusBody,
@@ -58,6 +61,7 @@ export function statusFromRecord(status: StatusRecord): TaskStatusDef {
     category,
     position: status.position,
     version: status.version,
+    pausesSla: status.pauses_sla ?? false,
   }
 }
 
@@ -174,6 +178,32 @@ export function useUpdateProject(workspaceId: string, projectId: string) {
         current?.map((project) => (project.id === record.id ? record : project)),
       )
       void queryClient.invalidateQueries({ queryKey: queryKeys.projects(workspaceId) })
+    },
+  })
+}
+
+/** The project's SLA policy: targets per priority, most urgent first. An empty list means no SLA. */
+export function useProjectSla(workspaceId: string, projectId: string) {
+  return useQuery({
+    queryKey: queryKeys.projectSla(workspaceId, projectId),
+    queryFn: async () => {
+      const { data } = await getProjectSla({ client: apiClient, path: { workspace_id: workspaceId, project_id: projectId }, throwOnError: true })
+      return required(data, 'Project SLA response was empty.')
+    },
+  })
+}
+
+/** Replaces the project's SLA policy (`projects.manage`); an empty list removes it. */
+export function useSetProjectSla(workspaceId: string, projectId: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async (body: ProjectSla) => {
+      const { data } = await setProjectSla({ client: apiClient, path: { workspace_id: workspaceId, project_id: projectId }, body, throwOnError: true })
+      return required(data, 'Project SLA response was empty.')
+    },
+    onSuccess: (policy: ProjectSla) => {
+      queryClient.setQueryData(queryKeys.projectSla(workspaceId, projectId), policy)
+      void queryClient.invalidateQueries({ queryKey: queryKeys.projectSla(workspaceId, projectId) })
     },
   })
 }

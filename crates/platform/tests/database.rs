@@ -3142,3 +3142,103 @@ async fn postgres_sslmode_require_starts_tls_handshake() {
         "expected a TLS handshake record"
     );
 }
+
+#[tokio::test]
+async fn sla_migration_keeps_notifications_and_checks_the_sla_timer() {
+    if orbit_platform::testing_postgres() {
+        return; // SQLite migration history (embedded_through); Postgres only alters the table
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let database = Database::open(&DatabaseConfig::new(directory.path().join("db.sqlite")))
+        .await
+        .unwrap();
+    MigrationRunner::embedded_through("test", 20261201102949)
+        .run(&database)
+        .await
+        .unwrap();
+    let mut transaction = database.transaction().await.unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO users (id, email, normalized_email, display_name, password_hash, created_at, updated_at)
+         VALUES ('u', 'owner@example.com', 'owner@example.com', 'Owner', 'x', 1, 1);
+         INSERT INTO workspaces (id, name, version, owner_membership_id, created_at, updated_at)
+         VALUES ('w', 'Orbit', 0, 'm', 1, 1);
+         INSERT INTO memberships (id, workspace_id, user_id, role, version, created_at, updated_at)
+         VALUES ('m', 'w', 'u', 'owner', 0, 1, 1);
+         INSERT INTO projects (id, workspace_id, name, project_key, color, version, created_at, updated_at)
+         VALUES ('p', 'w', 'Support', 'SUP', '#000000', 0, 1, 1);
+         INSERT INTO task_statuses (id, workspace_id, project_id, name, description, color, category, position, version, created_at, updated_at)
+         VALUES ('s', 'w', 'p', 'Todo', '', '#ffffff', 'unstarted', 0, 0, 1, 1);
+         INSERT INTO tasks (id, workspace_id, project_id, status_id, title, creator_id, created_at, updated_at)
+         VALUES ('t', 'w', 'p', 's', 'Help', 'u', 1, 1);
+         INSERT INTO notifications (id, workspace_id, recipient_user_id, actor_user_id, kind, task_id, dedupe_key, created_at, read_at)
+         VALUES ('n1', 'w', 'u', 'u', 'task_assigned', 't', 'k1', 2, 3);
+         INSERT INTO notifications (id, workspace_id, recipient_user_id, actor_user_id, kind, dedupe_key, created_at,
+                                    github_repository, github_pull_number, github_actor_login, github_review_state, github_comment_id)
+         VALUES ('n2', 'w', 'u', 'u', 'github_review', 'k2', 4, 'acme/app', 7, 'octo', 'approved', 99);",
+    )
+    .execute(&mut *transaction)
+    .await
+    .unwrap();
+    transaction.commit().await.unwrap();
+
+    MigrationRunner::embedded("test")
+        .run(&database)
+        .await
+        .unwrap();
+
+    type Kept = (
+        String,
+        String,
+        Option<i64>,
+        Option<String>,
+        Option<i64>,
+        Option<String>,
+    );
+    let rows: Vec<Kept> =
+        sqlx::query_as(
+            "SELECT id, kind, read_at, github_repository, github_comment_id, sla_timer FROM notifications ORDER BY id",
+        )
+        .fetch_all(database.pool())
+        .await
+        .unwrap();
+    assert_eq!(
+        rows,
+        [
+            (
+                "n1".to_owned(),
+                "task_assigned".to_owned(),
+                Some(3),
+                None,
+                None,
+                None
+            ),
+            (
+                "n2".to_owned(),
+                "github_review".to_owned(),
+                None,
+                Some("acme/app".to_owned()),
+                Some(99),
+                None
+            ),
+        ]
+    );
+    let insert = |kind: &'static str, timer: Option<&'static str>, key: &'static str| {
+        sqlx::query(
+            "INSERT INTO notifications (id, workspace_id, recipient_user_id, actor_user_id, kind, task_id, sla_timer, dedupe_key, created_at)
+             VALUES ($1, 'w', 'u', 'u', $2, 't', $3, $1, 5)",
+        )
+        .bind(key)
+        .bind(kind)
+        .bind(timer)
+        .execute(database.pool())
+    };
+    insert("sla_warning", Some("first_response"), "n3")
+        .await
+        .unwrap();
+    assert!(insert("sla_breached", None, "n4").await.is_err());
+    assert!(
+        insert("task_assigned", Some("resolution"), "n5")
+            .await
+            .is_err()
+    );
+}
