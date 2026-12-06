@@ -4,6 +4,7 @@
  */
 import type { TaskField, TaskFieldOption, WorkspaceRecord } from '@orbit/api/generated/types.gen'
 import { hidesTaskKey } from '@orbit/api/taskProperties'
+import { SLA_DUE_ORDER_LABEL } from '@orbit/api/sla'
 import { fieldValueText, selectedOptions, storesValues } from '@orbit/api/taskFields'
 
 import type { IconName } from '../ui/Icon'
@@ -101,6 +102,7 @@ const ORDER_LABEL: Record<BuiltInOrder, string> = {
   title: 'Title',
   due_date: 'Due date',
   estimate: 'Estimate',
+  sla_due: SLA_DUE_ORDER_LABEL,
 }
 const BUILT_IN_ORDERS = Object.keys(ORDER_LABEL) as BuiltInOrder[]
 

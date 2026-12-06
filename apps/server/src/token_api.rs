@@ -36,7 +36,7 @@ use crate::repositories::tasks::{
     CommentContent, CommentRecord, CreateTask, CycleRecord, ImportedComment, ImportedTask,
     LabelRecord, MilestoneRecord, Page, ProjectRecord, SortOrder, StatusRecord, TaskChanges,
     TaskError, TaskFilter, TaskRecord, TaskRepository, TaskSla, TaskSort, TaskUpdate, TokenActor,
-    normalize_project_key, parse_task_identifier,
+    normalize_project_key, parse_task_identifier, sla,
 };
 use crate::repositories::workspaces::{WorkspaceError, WorkspaceRepository};
 use crate::task_import::escape_markdown;
@@ -384,6 +384,8 @@ pub struct TaskQuery {
     /// Only tasks that match this saved view's filter, with its "show completed" and sub-issue
     /// options. Personal tokens only, as [`Authorized::saved_view`].
     pub view_id: Option<Id>,
+    /// Only tasks in one of these SLA states (`task_filter::FilterField::Sla`).
+    pub sla: Option<Vec<String>>,
     /// The view's order when unset and `view_id` is set, else newest first.
     pub sort: Option<(TaskSort, SortOrder)>,
     pub cursor: Option<String>,
@@ -466,6 +468,66 @@ pub fn parse_cycle_filter(raw: &str) -> Result<CycleFilter> {
             TokenApiError::Invalid("cycle_id must be a cycle ID, current, next, previous or none")
         })?,
     })
+}
+
+/// A task list order from the public API's `sort` and `order` (also MCP's): `None` when both are
+/// unset (a view keeps its own order). `desc` is the default; with `priority` it lists `urgent`
+/// first, with `sla_due` the latest due time first (tasks without an open timer stay last).
+pub fn parse_task_sort(
+    sort: Option<&str>,
+    order: Option<&str>,
+) -> Result<Option<(TaskSort, SortOrder)>> {
+    if sort.is_none() && order.is_none() {
+        return Ok(None);
+    }
+    let sort = match sort {
+        None | Some("created_at") => TaskSort::CreatedAt,
+        Some("updated_at") => TaskSort::UpdatedAt,
+        Some("priority") => TaskSort::Priority,
+        Some("due_date") => TaskSort::DueDate,
+        Some("title") => TaskSort::Title,
+        Some("estimate") => TaskSort::Estimate,
+        Some("sla_due") => TaskSort::SlaDue,
+        Some(_) => {
+            return Err(TokenApiError::Invalid(
+                "sort must be created_at, updated_at, priority, due_date, title, estimate or sla_due.",
+            ));
+        }
+    };
+    let order = match order {
+        None | Some("desc") => SortOrder::Desc,
+        Some("asc") => SortOrder::Asc,
+        Some(_) => return Err(TokenApiError::Invalid("order must be asc or desc.")),
+    };
+    // The repository ranks urgent lowest (ascending is urgent first, as in the app's views);
+    // here `desc` means the highest priority first, like the other sorts.
+    let order = match (&sort, order) {
+        (TaskSort::Priority, SortOrder::Desc) => SortOrder::Asc,
+        (TaskSort::Priority, SortOrder::Asc) => SortOrder::Desc,
+        (_, order) => order,
+    };
+    Ok(Some((sort, order)))
+}
+
+/// SLA states (`breached`, `at_risk`, `paused`, `running`, `met`, `met_late`, `none`), from a
+/// comma-separated list; at least one.
+pub fn parse_sla_states(raw: &str) -> Result<Vec<String>> {
+    let states: Vec<String> = raw
+        .split(',')
+        .map(str::trim)
+        .filter(|state| !state.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if states.is_empty()
+        || states
+            .iter()
+            .any(|state| !sla::TASK_STATES.contains(&state.as_str()))
+    {
+        return Err(TokenApiError::Invalid(
+            "sla must list breached, at_risk, paused, running, met, met_late or none, separated by commas.",
+        ));
+    }
+    Ok(states)
 }
 
 /// A cycle and where it stands now: `current`, `next`, `previous`, or `null` for any other.
@@ -1186,6 +1248,20 @@ impl Authorized<'_> {
                 FilterField::Priority,
                 FilterOperator::Is,
                 json!([priority]),
+            ));
+        }
+        if let Some(states) = query.sla {
+            if states.is_empty()
+                || states
+                    .iter()
+                    .any(|state| !sla::TASK_STATES.contains(&state.as_str()))
+            {
+                return Err(TokenApiError::Invalid("Invalid SLA state"));
+            }
+            children.push(condition(
+                FilterField::Sla,
+                FilterOperator::Is,
+                json!(states),
             ));
         }
         match query.milestone {

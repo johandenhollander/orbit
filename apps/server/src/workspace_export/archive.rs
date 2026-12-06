@@ -849,8 +849,8 @@ async fn tasks(
     let mut sla_timers: HashMap<String, Vec<sla::TimerRow>> = HashMap::new();
     for row in fetch(
         "SELECT task_sla_timers.task_id, task_sla_timers.timer, task_sla_timers.target_minutes, \
-         task_sla_timers.due_at, task_sla_timers.met_at, task_sla_timers.warned_at, task_sla_timers.breached_at \
-         FROM task_sla_timers WHERE task_sla_timers.workspace_id = $1",
+         task_sla_timers.due_at, task_sla_timers.met_at, task_sla_timers.warned_at, task_sla_timers.breached_at, \
+         task_sla_timers.business_hours, task_sla_timers.warn_at FROM task_sla_timers WHERE task_sla_timers.workspace_id = $1",
     )
     .await?
     {
@@ -867,6 +867,8 @@ async fn tasks(
                 met_at: row.get("met_at"),
                 warned_at: row.get("warned_at"),
                 breached_at: row.get("breached_at"),
+                business_hours: row.get::<i64, _>("business_hours") != 0,
+                warn_at: row.get("warn_at"),
             });
     }
     let sla_paused: BTreeSet<String> = fetch(

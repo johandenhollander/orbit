@@ -61,6 +61,26 @@ test('the sub-issues filter offers has / none with one operator', () => {
   expect(valueSummary({ field: 'sub_issues', operator: 'is', value: ['has'] }, FILTER_OPTIONS)).toBe('Has sub-issues')
 })
 
+test('the SLA filter offers the task SLA states with readable labels', () => {
+  expect(FIELD_META.sla.operators).toEqual(['is', 'is_not'])
+  expect(valueOptions({ field: 'sla' }, FILTER_OPTIONS).map((option) => [option.value, option.label])).toEqual([
+    ['breached', 'Breached'],
+    ['at_risk', 'At risk'],
+    ['paused', 'Paused'],
+    ['running', 'Running'],
+    ['met', 'Met'],
+    ['met_late', 'Met late'],
+    ['none', 'No SLA'],
+  ])
+  expect(valueSummary({ field: 'sla', operator: 'is', value: ['breached', 'at_risk'] }, FILTER_OPTIONS)).toBe('Breached, At risk')
+  expect(valueSummary({ field: 'sla', operator: 'is_not', value: ['met', 'met_late', 'none'] }, FILTER_OPTIONS)).toBe('3 SLA states')
+  expect(operatorLabel('is_not', 3)).toBe('is none of')
+  expect(isCompleteCondition({ field: 'sla', operator: 'is', value: [] })).toBe(false)
+  expect(isCompleteCondition({ field: 'sla', operator: 'is', value: ['none'] })).toBe(true)
+  expect(newCondition({ field: 'sla' }, FIELD_META.sla)).toEqual({ field: 'sla', operator: 'is', value: [] })
+  expect(availableFields(FILTER_OPTIONS).map((choice) => choice.key)).toContain('sla')
+})
+
 const custom = (fieldId: string, operator: Condition['operator'], value?: unknown): Condition => ({ field: 'custom_field', field_id: fieldId, operator, ...(value !== undefined && { value }) })
 
 test('each custom field kind offers the operators the server takes', () => {

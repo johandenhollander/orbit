@@ -13,6 +13,7 @@ import {
   RefreshCircle,
   Tag,
   TaskSquare,
+  Timer,
   Text as TextIcon,
   Triangle,
   User as UserIcon,
@@ -21,6 +22,7 @@ import {
 } from 'reicon-react'
 import type { LabelRecord, ProjectRecord, TaskField, TaskFieldKind, WorkspaceRecord } from '@orbit/api/generated/types.gen'
 import { hidesTaskKey } from '@orbit/api/taskProperties'
+import { SLA_FILTER_FIELD_LABEL, SLA_FILTER_LABELS, SLA_FILTER_STATES } from '@orbit/api/sla'
 import { FIELD_KIND_ICON, storesValues } from '@/features/tasks/fieldsLib'
 import type { Cycle, Milestone, TaskPriority, TaskStatusDef } from '@/features/tasks/api/models'
 import { cycleName } from '@/features/tasks/planningLib'
@@ -86,9 +88,11 @@ export const FIELD_META: Record<BuiltinFilterField, FieldMeta> = {
   cycle: { label: 'Cycle', plural: 'cycles', icon: RefreshCircle, kind: 'list', operators: ['is', 'is_not', 'is_empty', 'is_not_empty'], defaultOperator: 'is' },
   // no values: a new Estimate filter joins at once as "is empty"
   estimate: { label: 'Estimate', plural: 'estimates', icon: Triangle, kind: 'list', operators: ['is_empty', 'is_not_empty'], defaultOperator: 'is_empty' },
+  // the task's SLA state at request time, worst first (spec 2026-12-05-sla-timers, "Filter and sort")
+  sla: { label: SLA_FILTER_FIELD_LABEL, plural: 'SLA states', icon: Timer, kind: 'list', operators: ['is', 'is_not'], defaultOperator: 'is' },
 }
 
-export const FIELD_ORDER: BuiltinFilterField[] = ['status', 'status_category', 'assignee', 'creator', 'label', 'priority', 'project', 'milestone', 'cycle', 'estimate', 'parent', 'sub_issues', 'due_date', 'created_at', 'updated_at', 'text']
+export const FIELD_ORDER: BuiltinFilterField[] = ['status', 'status_category', 'assignee', 'creator', 'label', 'priority', 'project', 'milestone', 'cycle', 'estimate', 'sla', 'parent', 'sub_issues', 'due_date', 'created_at', 'updated_at', 'text']
 
 /** What a condition tests: a built-in field, or one custom field by id. */
 export type FilterTarget = Pick<Condition, 'field' | 'field_id'>
@@ -235,6 +239,8 @@ export function valueOptions(target: FilterTarget, options: FilterOptions): Valu
         ...RELATIVE_CYCLES.map((cycle): ValueOption => ({ ...cycle, glyph: { kind: 'icon', icon: RefreshCircle } })),
         ...[...options.cycles].sort((a, b) => a.starts_at.localeCompare(b.starts_at)).map((cycle): ValueOption => ({ value: cycle.id, label: cycleName(cycle), glyph: { kind: 'icon', icon: RefreshCircle } })),
       ]
+    case 'sla':
+      return SLA_FILTER_STATES.map((state): ValueOption => ({ value: state, label: SLA_FILTER_LABELS[state], glyph: { kind: 'icon', icon: Timer } }))
     case 'sub_issues':
       return [
         { value: 'has', label: 'Has sub-issues', glyph: { kind: 'icon', icon: Hierarchy2 } },

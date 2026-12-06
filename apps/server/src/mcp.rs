@@ -36,6 +36,7 @@ use crate::repositories::time_entries::{NewTimeEntry, TimeEntryChanges};
 use crate::token_api::{
     DOC_TOO_LARGE_DETAIL, DocMove, DocPatch, NewComment, NewDoc, NewTask, StatusPatch, TaskPatch,
     TaskQuery, TokenApi, TokenApiError, parse_cycle_filter, parse_milestone_filter,
+    parse_task_sort,
 };
 
 mod comments;
@@ -204,6 +205,16 @@ struct ListTasksArgs {
     /// Only the tasks of this saved view (an id from list_views), in its order and with its
     /// show-completed option.
     view_id: Option<String>,
+    /// Only tasks in one of these SLA states: breached, at_risk, paused, running, met, met_late
+    /// (every timer met, at least one late) or none (no SLA timers). Each task has one state, the
+    /// worst that applies, in this order.
+    sla: Option<Vec<String>>,
+    /// created_at (default), updated_at, priority, due_date, title, estimate, or sla_due (the
+    /// earliest open SLA deadline; tasks without one last). Omit with view_id for the view's order.
+    sort: Option<String>,
+    /// desc (default) or asc. priority desc lists urgent first; sla_due asc lists the most urgent
+    /// deadline first.
+    order: Option<String>,
     /// Continue from the next_cursor of the previous response.
     cursor: Option<String>,
     /// Maximum number of tasks, from 1 to 100. Default: 50.
@@ -833,7 +844,7 @@ fn tools() -> Vec<Tool> {
         ),
         definition::<ListTasksArgs>(
             "list_tasks",
-            "Search and list live tasks in approved projects. Includes completed tasks and sub-issues; parent_task_id lists the sub-issues of one task. milestone_id and cycle_id filter by plan; cycle_id also takes current, next or previous. view_id lists the tasks of a saved view from list_views.",
+            "Search and list live tasks in approved projects. Includes completed tasks and sub-issues; parent_task_id lists the sub-issues of one task. milestone_id and cycle_id filter by plan; cycle_id also takes current, next or previous. view_id lists the tasks of a saved view from list_views. sla filters by SLA state (breached, at_risk, …); sort=sla_due with order=asc lists the most urgent SLA deadline first.",
         ),
         definition::<TaskArgs>("get_task", "Read one live task from an approved project."),
         definition::<TaskArgs>(
@@ -1409,6 +1420,8 @@ impl TaskTools {
                             .transpose()?,
                         cycle: a.cycle_id.as_deref().map(parse_cycle_filter).transpose()?,
                         parent_task_id: api.optional_task_id(a.parent_task_id.as_deref()).await?,
+                        sla: a.sla,
+                        sort: parse_task_sort(a.sort.as_deref(), a.order.as_deref())?,
                         cursor: a.cursor,
                         limit: a.limit,
                         ..Default::default()

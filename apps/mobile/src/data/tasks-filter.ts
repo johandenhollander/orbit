@@ -8,6 +8,7 @@ import type { TaskCycle, TaskField, TaskFieldKind, TaskMilestone, TaskQueryBody,
 import { hidesTaskKey } from '@orbit/api/taskProperties'
 import { ApiProblem } from '@orbit/api/problem'
 import { storesValues } from '@orbit/api/taskFields'
+import { SLA_FILTER_FIELD_LABEL, SLA_FILTER_LABELS, SLA_FILTER_STATES } from '@orbit/api/sla'
 
 import type { IconName } from '../ui/Icon'
 import type { LabelRecord, OrbitClient, ProjectRecord, StatusRecord, TaskRecord } from './orbit'
@@ -26,6 +27,7 @@ export type FilterField =
   | 'milestone'
   | 'cycle'
   | 'estimate'
+  | 'sla'
   | 'due_date'
   | 'created_at'
   | 'updated_at'
@@ -55,7 +57,7 @@ export type DisplayOptions = {
   layout: 'list' | 'board' | 'timeline'
   group_by: GroupBy
   sub_group_by: GroupBy
-  order_by: 'manual' | 'priority' | 'created' | 'updated' | 'title' | 'due_date' | 'estimate' | 'custom_field'
+  order_by: 'manual' | 'priority' | 'created' | 'updated' | 'title' | 'due_date' | 'estimate' | 'sla_due' | 'custom_field'
   /** The task field of `order_by: 'custom_field'`, set on the web; absent for every other ordering. */
   order_field_id?: string | null
   order_direction: 'asc' | 'desc'
@@ -185,6 +187,8 @@ export const FIELD_META: Record<FilterField, FieldMeta> = {
   cycle: { label: 'Cycle', plural: 'cycles', icon: 'refresh', kind: 'list', operators: ['is', 'is_not', 'is_empty', 'is_not_empty'], defaultOperator: 'is' },
   // the server filters estimates only by presence
   estimate: { label: 'Estimate', plural: 'estimates', icon: 'chart', kind: 'presence', operators: ['is_not_empty', 'is_empty'], defaultOperator: 'is_not_empty' },
+  // the task's SLA state at request time, worst first (spec 2026-12-05-sla-timers, "Filter and sort")
+  sla: { label: SLA_FILTER_FIELD_LABEL, plural: 'SLA states', icon: 'timer', kind: 'list', operators: ['is', 'is_not'], defaultOperator: 'is' },
   due_date: { label: 'Due date', plural: 'dates', icon: 'calendar', kind: 'date', operators: ['before', 'after', 'between', 'is_empty', 'is_not_empty'], defaultOperator: 'before' },
   created_at: { label: 'Created', plural: 'dates', icon: 'calendarTick', kind: 'date', operators: ['before', 'after'], defaultOperator: 'after' },
   updated_at: { label: 'Updated', plural: 'dates', icon: 'clock', kind: 'date', operators: ['before', 'after'], defaultOperator: 'after' },
@@ -227,7 +231,7 @@ export function conditionMeta(target: FilterTarget, options: Pick<FilterOptions,
  * The fields the app can add, in the web's order. Parent (a task search) and Text (a typed value) need pickers the
  * app lacks; a chip of theirs from the web still shows and can be removed.
  */
-export const FIELD_ORDER: FilterField[] = ['status', 'status_category', 'assignee', 'creator', 'label', 'priority', 'project', 'sub_issues', 'milestone', 'cycle', 'estimate', 'due_date', 'created_at', 'updated_at']
+export const FIELD_ORDER: FilterField[] = ['status', 'status_category', 'assignee', 'creator', 'label', 'priority', 'project', 'sub_issues', 'milestone', 'cycle', 'estimate', 'sla', 'due_date', 'created_at', 'updated_at']
 
 /** Milestones and cycles belong to one project, so only a project's page filters by them (as Linear does). */
 const PROJECT_FIELDS: readonly FilterField[] = ['milestone', 'cycle', 'estimate']
@@ -442,6 +446,8 @@ export function valueOptions(target: FilterTarget, options: FilterOptions, muted
         { value: 'previous', label: 'Previous cycle', glyph: { kind: 'icon', icon: 'refresh' } },
         ...cyclesForPicker(options.cycles, new Date()).map((cycle): ValueOption => ({ value: cycle.id, label: cycleLabel(cycle), glyph: { kind: 'icon', icon: 'refresh' } })),
       ]
+    case 'sla':
+      return SLA_FILTER_STATES.map((state) => ({ value: state, label: SLA_FILTER_LABELS[state], glyph: { kind: 'icon', icon: 'timer' } }))
     case 'sub_issues':
       return [
         { value: 'has', label: 'Has sub-issues', glyph: { kind: 'icon', icon: 'subIssue' } },

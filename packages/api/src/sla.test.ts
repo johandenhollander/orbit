@@ -1,6 +1,26 @@
 import { describe, expect, test } from 'bun:test'
 import type { TaskSla, TaskSlaTimer } from './generated/types.gen'
-import { formatSlaMinutes, parseSlaMinutes, slaChip, slaNoticeCopy, slaTimerSummary, slaTimers, slaTone } from './sla'
+import {
+  defaultSlaCalendar,
+  formatSlaMinutes,
+  formatSlaSchedule,
+  normalizeSlaCalendar,
+  parseSlaMinutes,
+  SLA_FILTER_LABELS,
+  SLA_FILTER_STATES,
+  slaCalendarError,
+  slaChip,
+  slaDayError,
+  slaFilterLabel,
+  slaHolidayError,
+  slaIntervalError,
+  slaNoticeCopy,
+  slaPolicyErrorMessage,
+  slaTimeMinutes,
+  slaTimerSummary,
+  slaTimers,
+  slaTone,
+} from './sla'
 
 const now = new Date('2026-12-05T12:00:00Z')
 
@@ -8,6 +28,8 @@ function timer(overrides: Partial<TaskSlaTimer> = {}): TaskSlaTimer {
   return {
     target_minutes: 60,
     due_at: '2026-12-05T12:30:00Z',
+    warn_at: '2026-12-05T12:18:00Z',
+    business_hours: false,
     met_at: null,
     breached_at: null,
     state: 'running',
@@ -115,4 +137,98 @@ test('slaNoticeCopy', () => {
     body: 'The task was not solved within its SLA target.',
   })
   expect(slaNoticeCopy('sla_breached', null).title).toBe('SLA breached: First response target missed')
+})
+
+describe('warn_at', () => {
+  test('a running timer past its 80 % point reads as at risk before the scan marks it', () => {
+    const summary = slaTimerSummary('first_response', timer({ warn_at: '2026-12-05T11:59:00Z' }), now)
+    expect(summary.state).toBe('at_risk')
+    expect(summary.label).toBe('30m left')
+    expect(slaTimerSummary('first_response', timer(), now).state).toBe('running')
+  })
+
+  test('a paused or met timer stays as it is', () => {
+    expect(slaTimerSummary('first_response', timer({ state: 'paused', warn_at: '2026-12-05T11:00:00Z' }), now).state).toBe('paused')
+  })
+})
+
+describe('filter values', () => {
+  test('every state has a label, worst first', () => {
+    expect(SLA_FILTER_STATES.map((state) => SLA_FILTER_LABELS[state])).toEqual(['Breached', 'At risk', 'Paused', 'Running', 'Met', 'Met late', 'No SLA'])
+    expect(slaFilterLabel('met_late')).toBe('Met late')
+    expect(slaFilterLabel('later')).toBe('later')
+  })
+})
+
+describe('business hours calendar', () => {
+  test('times follow the server: 00:00 to 23:59, and 24:00 only as an end', () => {
+    expect(slaTimeMinutes('09:30')).toBe(570)
+    expect(slaTimeMinutes('24:00')).toBeNull()
+    expect(slaTimeMinutes('24:00', true)).toBe(1440)
+    expect(slaTimeMinutes('9:30')).toBeNull()
+    expect(slaTimeMinutes('12:60')).toBeNull()
+  })
+
+  test('an interval needs valid times with the end after the start', () => {
+    expect(slaIntervalError({ start: '09:00', end: '17:00' })).toBeNull()
+    expect(slaIntervalError({ start: '22:00', end: '24:00' })).toBeNull()
+    expect(slaIntervalError({ start: '17:00', end: '09:00' })).toContain('after')
+    expect(slaIntervalError({ start: 'nine', end: '17:00' })).toContain('09:00')
+  })
+
+  test('a day allows touching intervals, not overlap or more than four', () => {
+    expect(slaDayError([{ start: '09:00', end: '12:00' }, { start: '12:00', end: '17:00' }])).toBeNull()
+    expect(slaDayError([{ start: '09:00', end: '13:00' }, { start: '12:00', end: '17:00' }])).toContain('overlap')
+    const five = ['01', '03', '05', '07', '09'].map((hour) => ({ start: `${hour}:00`, end: `${hour}:30` }))
+    expect(slaDayError(five)).toContain('4')
+  })
+
+  test('holidays are real dates between 1970 and 2200', () => {
+    expect(slaHolidayError('2026-12-25')).toBeNull()
+    expect(slaHolidayError('2026-02-30')).not.toBeNull()
+    expect(slaHolidayError('1969-12-31')).toContain('1970')
+    expect(slaHolidayError('25-12-2026')).not.toBeNull()
+  })
+
+  test('a calendar names the field the server would refuse', () => {
+    const calendar = defaultSlaCalendar('Europe/Amsterdam')
+    expect(slaCalendarError(calendar)).toBeNull()
+    expect(slaCalendarError({ ...calendar, timezone: '' })?.field).toBe('timezone')
+    expect(slaCalendarError({ ...calendar, schedule: [] })?.field).toBe('schedule')
+    expect(slaCalendarError({ ...calendar, schedule: [...calendar.schedule, { day: 1, start: '16:00', end: '18:00' }] })?.message).toStartWith('Monday')
+    expect(slaCalendarError({ ...calendar, holidays: ['2026-13-01'] })?.field).toBe('holidays')
+  })
+
+  test('the default is Monday to Friday, 09:00–17:00, and reads as one part', () => {
+    const calendar = defaultSlaCalendar('Europe/Amsterdam')
+    expect(calendar.schedule).toHaveLength(5)
+    expect(formatSlaSchedule(calendar.schedule)).toBe('Mon–Fri 09:00–17:00')
+    expect(formatSlaSchedule([])).toBe('Closed every day')
+    expect(
+      formatSlaSchedule([
+        { day: 5, start: '09:00', end: '12:00' },
+        { day: 1, start: '13:00', end: '17:00' },
+        { day: 1, start: '09:00', end: '12:00' },
+        { day: 2, start: '09:00', end: '12:00' },
+        { day: 2, start: '13:00', end: '17:00' },
+        { day: 7, start: '10:00', end: '14:00' },
+      ]),
+    ).toBe('Mon–Tue 09:00–12:00, 13:00–17:00 · Fri 09:00–12:00 · Sun 10:00–14:00')
+  })
+
+  test('normalizing orders intervals and drops duplicate holidays', () => {
+    const calendar = normalizeSlaCalendar({
+      timezone: 'UTC',
+      schedule: [{ day: 2, start: '09:00', end: '17:00' }, { day: 1, start: '13:00', end: '17:00' }, { day: 1, start: '09:00', end: '12:00' }],
+      holidays: ['2026-12-26', '2026-12-25', '2026-12-26'],
+    })
+    expect(calendar.schedule.map((interval) => `${interval.day} ${interval.start}`)).toEqual(['1 09:00', '1 13:00', '2 09:00'])
+    expect(calendar.holidays).toEqual(['2026-12-25', '2026-12-26'])
+  })
+
+  test('a refused save names its field in words', () => {
+    expect(slaPolicyErrorMessage('business_hours')).toContain('business hours')
+    expect(slaPolicyErrorMessage('calendar.timezone')).toContain('time zone')
+    expect(slaPolicyErrorMessage('something')).toBeNull()
+  })
 })

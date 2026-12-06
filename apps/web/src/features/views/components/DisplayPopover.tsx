@@ -9,6 +9,7 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { Tip } from '@/components/common/Tip'
 import type { TaskField } from '@orbit/api/generated/types.gen'
 import { hidesTaskKey } from '@orbit/api/taskProperties'
+import { SLA_DUE_ORDER_LABEL } from '@orbit/api/sla'
 import { useWorkspace } from '@/features/workspaces/workspaceContext'
 import { storesValues } from '@/features/tasks/fieldsLib'
 import { emptyFilter, PROJECT_GROUPS, TASK_PROPERTIES, viewStatesEqual, type DisplayOptions, type GroupBy, type Layout, type OrderBy, type ShowCompleted, type SubIssuesMode, type TaskProperty } from '../viewState'
@@ -41,9 +42,10 @@ const ORDER_LABEL: Record<OrderBy, string> = {
   title: 'Title',
   due_date: 'Due date',
   estimate: 'Estimate',
+  sla_due: SLA_DUE_ORDER_LABEL,
   custom_field: 'Custom field',
 }
-const ORDER_OPTIONS: OrderBy[] = ['manual', 'priority', 'created', 'updated', 'title', 'due_date', 'estimate']
+const ORDER_OPTIONS: OrderBy[] = ['manual', 'priority', 'created', 'updated', 'title', 'due_date', 'estimate', 'sla_due']
 
 const COMPLETED_LABEL: Record<ShowCompleted, string> = { all: 'All', past_week: 'Past week', past_month: 'Past month', none: 'None' }
 const COMPLETED_OPTIONS: ShowCompleted[] = ['all', 'past_week', 'past_month', 'none']

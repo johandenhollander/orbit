@@ -207,8 +207,8 @@ test('a project grant of projects.manage makes the settings editable for a membe
   expect(view.queryByText(READ_ONLY_NOTE)).toBeNull()
 }, 20000)
 
-function renderSla(viewer = workspace, calls: Array<{ method: string; path: string; body: unknown }> = [], section = 'sla') {
-  let policy = { targets: [{ priority: 'urgent', first_response_minutes: 15, resolution_minutes: 240 }] }
+function renderSla(viewer = workspace, calls: Array<{ method: string; path: string; body: unknown }> = [], section = 'sla', refuse?: string) {
+  let policy: unknown = { targets: [{ priority: 'urgent', first_response_minutes: 15, resolution_minutes: 240, business_hours: false }], calendar: null }
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const request = input as Request
     const path = new URL(request.url).pathname
@@ -216,8 +216,11 @@ function renderSla(viewer = workspace, calls: Array<{ method: string; path: stri
     if (method !== 'GET') {
       const body = await request.json()
       calls.push({ method, path, body })
+      if (path.endsWith('/sla') && refuse) {
+        return Response.json({ type: 'about:blank', title: 'Validation failed', status: 422, detail: refuse, code: 'validation_failed', instance: path, request_id: 'request-1' }, { status: 422, headers: { 'content-type': 'application/problem+json' } })
+      }
       if (path.endsWith('/sla')) {
-        policy = body as typeof policy
+        policy = body
         return Response.json(policy)
       }
       return Response.json({ ...status('todo', 'Todo', 'unstarted', 0), ...(body as object), version: 2 })
@@ -258,14 +261,60 @@ test('the SLA page shows the saved targets and the pausing statuses, and saves e
   expect(calls[0]).toEqual({
     method: 'PUT',
     path: '/api/v1/workspaces/workspace-1/projects/project-1/sla',
-    body: { targets: [{ priority: 'urgent', first_response_minutes: 15, resolution_minutes: 240 }, { priority: 'high', first_response_minutes: 60, resolution_minutes: null }] },
+    body: {
+      targets: [{ priority: 'urgent', first_response_minutes: 15, resolution_minutes: 240, business_hours: false }, { priority: 'high', first_response_minutes: 60, resolution_minutes: null, business_hours: false }],
+      calendar: null,
+    },
   })
+}, 20000)
+
+test('business hours: a switch needs a calendar, the quick default sets Mon–Fri, and closed days save with the policy', async () => {
+  const calls: Array<{ method: string; path: string; body: unknown }> = []
+  const view = renderSla(workspace, calls)
+  const urgentBusiness = await view.findByRole('switch', { name: 'Urgent: count business hours only' })
+  // no calendar yet: the switch is off limits, and the page says why
+  expect(urgentBusiness.hasAttribute('data-disabled')).toBe(true)
+  expect(view.getByText(/Set business hours below/)).toBeTruthy()
+
+  await userEvent.click(view.getByRole('button', { name: 'Set business hours' }))
+  expect(view.getByText('Mon–Fri 09:00–17:00')).toBeTruthy()
+  expect(view.getByRole('switch', { name: 'Open on Saturday' }).getAttribute('aria-checked')).toBe('false')
+  await userEvent.click(view.getByRole('switch', { name: 'Urgent: count business hours only' }))
+
+  // an overlapping interval shows why, and blocks the save
+  await userEvent.click(view.getByRole('button', { name: 'Add an interval on Monday' }))
+  const start = view.getByRole('textbox', { name: 'Monday interval 2 start' })
+  await userEvent.clear(start)
+  await userEvent.type(start, '16:00')
+  expect(await view.findByText('The intervals overlap.')).toBeTruthy()
+  await userEvent.click(view.getByRole('button', { name: 'Remove Monday interval 2' }))
+
+  fireEvent.change(view.getByLabelText('Closed day'), { target: { value: '2026-12-25' } })
+  await userEvent.click(view.getByRole('button', { name: 'Add closed day' }))
+  expect(view.getByRole('list', { name: 'Closed days' }).textContent).toContain('2026-12-25')
+
+  await userEvent.click(await view.findByRole('button', { name: /Save/ }))
+  await waitFor(() => expect(calls.filter((call) => call.path.endsWith('/sla'))).toHaveLength(1))
+  const body = calls[0]!.body as { targets: unknown[]; calendar: { timezone: string; schedule: unknown[]; holidays: string[] } }
+  expect(body.targets).toEqual([{ priority: 'urgent', first_response_minutes: 15, resolution_minutes: 240, business_hours: true }])
+  expect(body.calendar.timezone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
+  expect(body.calendar.schedule).toEqual([1, 2, 3, 4, 5].map((day) => ({ day, start: '09:00', end: '17:00' })))
+  expect(body.calendar.holidays).toEqual(['2026-12-25'])
+}, 20000)
+
+test('a refused save names the field in words', async () => {
+  const view = renderSla(workspace, [], 'sla', 'calendar.timezone')
+  await view.findByRole('switch', { name: 'Urgent: count business hours only' })
+  await userEvent.click(view.getByRole('button', { name: 'Set business hours' }))
+  await userEvent.click(await view.findByRole('button', { name: /Save/ }))
+  expect(await view.findByText(/does not know this time zone/)).toBeTruthy()
 }, 20000)
 
 test('without projects.manage the SLA targets are read-only', async () => {
   const view = renderSla(testWorkspace('member'))
   expect((await view.findByRole('textbox', { name: 'Urgent: first response target' })).hasAttribute('disabled')).toBe(true)
   expect(view.getByText(READ_ONLY_NOTE)).toBeTruthy()
+  expect(view.queryByRole('button', { name: 'Set business hours' })).toBeNull()
 }, 20000)
 
 test('the status editor saves the Pauses SLA switch, and pausing statuses carry a badge', async () => {

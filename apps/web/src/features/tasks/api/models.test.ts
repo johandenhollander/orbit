@@ -199,7 +199,7 @@ test('an update event becomes one row per changed field; an event with nothing t
 
 test('the task keeps its SLA timers as the API sends them, for the shared SLA helper', () => {
   expect(taskFromRecord(record, project).sla).toBeNull()
-  const sla = { paused: false, first_response: { target_minutes: 30, due_at: '2026-09-04T10:30:00Z', met_at: null, breached_at: null, state: 'running' }, resolution: null }
+  const sla = { paused: false, first_response: { target_minutes: 30, due_at: '2026-09-04T10:30:00Z', warn_at: '2026-09-04T10:24:00Z', business_hours: false, met_at: null, breached_at: null, state: 'running' }, resolution: null }
   expect(taskFromRecord({ ...record, sla }, project).sla).toEqual(sla)
 })
 

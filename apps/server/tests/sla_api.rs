@@ -692,7 +692,7 @@ async fn the_policy_follows_project_permissions_and_token_scopes() {
     let (_, member) = fixture.add_member("member@example.com").await;
     let path = format!("/projects/{}/sla", fixture.project_id);
     let empty = fixture.ok(&member, "GET", &path, None).await;
-    assert_eq!(empty, json!({"targets": []}));
+    assert_eq!(empty, json!({"targets": [], "calendar": null}));
 
     let body = json!({"targets": [
         {"priority": "low", "first_response_minutes": null, "resolution_minutes": 2880},
@@ -708,9 +708,9 @@ async fn the_policy_follows_project_permissions_and_token_scopes() {
     assert_eq!(
         saved,
         json!({"targets": [
-            {"priority": "urgent", "first_response_minutes": 15, "resolution_minutes": 240},
-            {"priority": "low", "first_response_minutes": null, "resolution_minutes": 2880},
-        ]})
+            {"priority": "urgent", "first_response_minutes": 15, "resolution_minutes": 240, "business_hours": false},
+            {"priority": "low", "first_response_minutes": null, "resolution_minutes": 2880, "business_hours": false},
+        ], "calendar": null})
     );
     assert_eq!(fixture.ok(&member, "GET", &path, None).await, saved);
     for invalid in [
@@ -742,7 +742,7 @@ async fn the_policy_follows_project_permissions_and_token_scopes() {
         .public(&write, "PUT", &path, Some(json!({"targets": []})))
         .await;
     assert_eq!(status, StatusCode::OK, "{cleared}");
-    assert_eq!(cleared, json!({"targets": []}));
+    assert_eq!(cleared, json!({"targets": [], "calendar": null}));
     assert_eq!(fixture.ok(&member, "GET", &path, None).await, cleared);
 
     // Public task records and statuses carry the timers and the flag.
@@ -1146,4 +1146,862 @@ async fn total(fixture: &Fixture, sql: &'static str) -> i64 {
         .fetch_one(fixture.database.pool())
         .await
         .unwrap()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Business hours
+// ---------------------------------------------------------------------------------------------
+
+/// The epoch milliseconds of `HH:MM` UTC on a date.
+fn utc(date: chrono::NaiveDate, hour: u32, minute: u32) -> i64 {
+    date.and_hms_opt(hour, minute, 0)
+        .unwrap()
+        .and_utc()
+        .timestamp_millis()
+}
+
+/// A local time in Europe/Amsterdam (`2026-12-24T16:00`), as epoch milliseconds.
+fn amsterdam(text: &str) -> i64 {
+    let datetime: jiff::civil::DateTime = text.parse().unwrap();
+    jiff::tz::TimeZone::get("Europe/Amsterdam")
+        .unwrap()
+        .to_timestamp(datetime)
+        .unwrap()
+        .as_millisecond()
+}
+
+async fn set_created_at(fixture: &Fixture, id: &str, at: i64) {
+    sqlx::query("UPDATE tasks SET created_at = $1 WHERE id = $2")
+        .bind(at)
+        .bind(id)
+        .execute(fixture.database.pool())
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn business_hours_timers_wait_for_the_next_opening_past_closed_days_and_holidays() {
+    let fixture = Fixture::new().await;
+    let path = format!("/projects/{}/sla", fixture.project_id);
+    // Open one day a week, 09:00-17:00 UTC: the weekday two days from now, whose next date is a
+    // holiday. A task created now waits nine days, past the closed days and the holiday.
+    let today = chrono::Utc::now().date_naive();
+    let holiday = today + chrono::Duration::days(2);
+    let open = |week: i64| holiday + chrono::Duration::days(7 * week);
+    let day = chrono::Datelike::weekday(&holiday).number_from_monday();
+    let policy = fixture
+        .ok(
+            &fixture.owner,
+            "PUT",
+            &path,
+            Some(json!({
+                "targets": [
+                    {"priority": "urgent", "first_response_minutes": 30, "resolution_minutes": 240},
+                    {"priority": "high", "first_response_minutes": 60, "resolution_minutes": 1500, "business_hours": true},
+                ],
+                "calendar": {
+                    "timezone": "UTC",
+                    "schedule": [{"day": day, "start": "09:00", "end": "17:00"}],
+                    "holidays": [holiday.to_string(), holiday.to_string()],
+                },
+            })),
+        )
+        .await;
+    assert_eq!(policy["targets"][0]["business_hours"], false, "{policy}");
+    assert_eq!(policy["targets"][1]["business_hours"], true);
+    assert_eq!(
+        policy["calendar"],
+        json!({
+            "timezone": "UTC",
+            "schedule": [{"day": day, "start": "09:00", "end": "17:00"}],
+            "holidays": [holiday.to_string()],
+        })
+    );
+    assert_eq!(fixture.ok(&fixture.owner, "GET", &path, None).await, policy);
+
+    let task = fixture.create_task("high", &[]).await;
+    let first = &task["sla"]["first_response"];
+    assert_eq!(first["business_hours"], true, "{task}");
+    assert_eq!(millis(&first["due_at"]), utc(open(1), 10, 0));
+    // The 80 % point: 12 minutes of open time before.
+    assert_eq!(millis(&first["warn_at"]), utc(open(1), 9, 48));
+    // 25 hours: three open days of 8 hours, then 1 hour; the 80 % point is 5 open hours earlier,
+    // 1 on the last day and 4 on the day before.
+    let resolution = &task["sla"]["resolution"];
+    assert_eq!(millis(&resolution["due_at"]), utc(open(4), 10, 0));
+    assert_eq!(millis(&resolution["warn_at"]), utc(open(3), 13, 0));
+
+    // A 24/7 priority in the same project counts every minute.
+    let urgent = fixture.create_task("urgent", &[]).await;
+    let first = &urgent["sla"]["first_response"];
+    assert_eq!(first["business_hours"], false);
+    assert_eq!(millis(&first["due_at"]), created(&urgent) + 30 * MINUTE);
+    assert_eq!(millis(&first["warn_at"]), created(&urgent) + 24 * MINUTE);
+
+    // The scan warns at `warn_at`, not at 80 % of wall-clock time.
+    let id = task["id"].as_str().unwrap();
+    let warn_at = millis(&resolution["warn_at"]);
+    sqlx::query("DELETE FROM task_sla_timers WHERE task_id <> $1 OR timer <> 'resolution'")
+        .bind(id)
+        .execute(fixture.database.pool())
+        .await
+        .unwrap();
+    assert_ne!(
+        warn_at,
+        millis(&resolution["due_at"]) - 1500 * MINUTE / 5,
+        "the business 80 % point differs from the wall-clock one"
+    );
+    assert_eq!(fixture.scan_at(warn_at - 1).await, (0, 0));
+    assert_eq!(fixture.scan_at(warn_at).await, (1, 0));
+    assert_eq!(
+        fixture.task(id).await["sla"]["resolution"]["state"],
+        "at_risk"
+    );
+
+    // A new calendar does not move existing due times; a priority change recomputes in it.
+    fixture
+        .ok(
+            &fixture.owner,
+            "PUT",
+            &path,
+            Some(json!({
+                "targets": [
+                    {"priority": "urgent", "first_response_minutes": 30, "resolution_minutes": 240, "business_hours": true},
+                    {"priority": "high", "first_response_minutes": 60, "resolution_minutes": 1500, "business_hours": true},
+                ],
+                "calendar": {
+                    "timezone": "Europe/Amsterdam",
+                    "schedule": (1..=5).map(|day| json!({"day": day, "start": "09:00", "end": "17:00"})).collect::<Vec<_>>(),
+                    "holidays": ["2026-12-25"],
+                },
+            })),
+        )
+        .await;
+    let kept = fixture.task(id).await;
+    assert_eq!(kept["sla"]["resolution"]["due_at"], resolution["due_at"]);
+    // Created on Thursday 24 December at 16:00 in Amsterdam, then made urgent: the first
+    // response is due at 16:30; the resolution (4 hours) has 1 hour on Thursday, Christmas and
+    // the weekend are closed, so it is due on Monday 28 December at 12:00.
+    let other = fixture.create_task("high", &[]).await;
+    let other_id = other["id"].as_str().unwrap();
+    set_created_at(&fixture, other_id, amsterdam("2026-12-24T16:00")).await;
+    let moved = fixture.patch(other_id, json!({"priority": "urgent"})).await;
+    let sla = &moved["sla"];
+    assert_eq!(
+        millis(&sla["first_response"]["due_at"]),
+        amsterdam("2026-12-24T16:30"),
+        "{moved}"
+    );
+    assert_eq!(
+        millis(&sla["resolution"]["due_at"]),
+        amsterdam("2026-12-28T12:00")
+    );
+    assert_eq!(
+        millis(&sla["resolution"]["warn_at"]),
+        amsterdam("2026-12-28T11:12")
+    );
+    assert_eq!(sla["resolution"]["business_hours"], true);
+}
+
+#[tokio::test]
+async fn a_business_hours_pause_moves_due_times_by_its_open_time() {
+    let fixture = Fixture::new().await;
+    // Open around the clock, except the two days before today (UTC): a pause that began on the
+    // first of them counts only today's time so far.
+    let today = chrono::Utc::now().date_naive();
+    let closed = [
+        today - chrono::Duration::days(2),
+        today - chrono::Duration::days(1),
+    ];
+    let paused_at = utc(closed[0], 0, 0);
+    let today_start = utc(today, 0, 0);
+    fixture
+        .ok(
+            &fixture.owner,
+            "PUT",
+            &format!("/projects/{}/sla", fixture.project_id),
+            Some(json!({
+                "targets": [
+                    {"priority": "urgent", "first_response_minutes": 30, "resolution_minutes": 240},
+                    {"priority": "high", "first_response_minutes": null, "resolution_minutes": 600, "business_hours": true},
+                ],
+                "calendar": {
+                    "timezone": "UTC",
+                    "schedule": (1..=7).map(|day| json!({"day": day, "start": "00:00", "end": "24:00"})).collect::<Vec<_>>(),
+                    "holidays": closed.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                },
+            })),
+        )
+        .await;
+    let waiting = create_status(&fixture, "Waiting on customer", "started", true).await;
+    let waiting_id = waiting["id"].as_str().unwrap();
+    let unstarted = fixture.status("unstarted").await;
+
+    // One task resumes through its own status change, the others through the status's flag.
+    let mut tasks = Vec::new();
+    for priority in ["high", "urgent", "high", "urgent"] {
+        let task = fixture.create_task(priority, &[]).await;
+        let id = task["id"].as_str().unwrap().to_owned();
+        let due = millis(&task["sla"]["resolution"]["due_at"]);
+        fixture.patch(&id, json!({"status_id": waiting_id})).await;
+        sqlx::query("UPDATE task_sla_state SET paused_at = $1 WHERE task_id = $2")
+            .bind(paused_at)
+            .bind(&id)
+            .execute(fixture.database.pool())
+            .await
+            .unwrap();
+        tasks.push((id, priority, due));
+    }
+    let before = TimestampMillis::now().as_millis();
+    fixture
+        .patch(&tasks[0].0, json!({"status_id": unstarted}))
+        .await;
+    fixture
+        .patch(&tasks[1].0, json!({"status_id": unstarted}))
+        .await;
+    fixture
+        .ok(
+            &fixture.owner,
+            "PATCH",
+            &format!("/projects/{}/statuses/{waiting_id}", fixture.project_id),
+            Some(json!({
+                "name": "Waiting on customer", "color": "#aabbcc", "category": "started",
+                "position": waiting["position"], "pauses_sla": false,
+                "expected_version": waiting["version"],
+            })),
+        )
+        .await;
+    let after = TimestampMillis::now().as_millis();
+    for (id, priority, due) in &tasks {
+        let read = fixture.task(id).await;
+        let resolution = &read["sla"]["resolution"];
+        assert_eq!(read["sla"]["paused"], false, "{read}");
+        let moved = millis(&resolution["due_at"]) - due;
+        let (paused_ms, business_ms): (i64, i64) = sqlx::query_as(
+            "SELECT paused_ms, paused_business_ms FROM task_sla_state WHERE task_id = $1",
+        )
+        .bind(id)
+        .fetch_one(fixture.database.pool())
+        .await
+        .unwrap();
+        assert!(
+            (before - paused_at..=after - paused_at).contains(&paused_ms),
+            "{priority}: paused {paused_ms}"
+        );
+        // The two closed days do not count in business hours.
+        assert!(
+            (before - today_start..=after - today_start).contains(&business_ms),
+            "{priority}: business {business_ms}"
+        );
+        if *priority == "high" {
+            assert_eq!(resolution["business_hours"], true);
+            assert!(
+                (before - today_start..=after - today_start).contains(&moved),
+                "{priority}: moved {moved}"
+            );
+            // The 80 % point follows: 2 open hours before the new due time (all open now).
+            assert_eq!(
+                millis(&resolution["warn_at"]),
+                millis(&resolution["due_at"]) - 120 * MINUTE
+            );
+        } else {
+            assert_eq!(resolution["business_hours"], false);
+            assert!(
+                (before - paused_at..=after - paused_at).contains(&moved),
+                "{priority}: moved {moved}"
+            );
+        }
+    }
+
+    // A priority change keeps the business pause: due = created + target + paused business time.
+    let (id, _, _) = &tasks[2];
+    let read = fixture.task(id).await;
+    let business_ms: i64 =
+        sqlx::query_scalar("SELECT paused_business_ms FROM task_sla_state WHERE task_id = $1")
+            .bind(id)
+            .fetch_one(fixture.database.pool())
+            .await
+            .unwrap();
+    fixture.patch(id, json!({"priority": "urgent"})).await;
+    let recomputed = fixture.patch(id, json!({"priority": "high"})).await;
+    assert_eq!(
+        millis(&recomputed["sla"]["resolution"]["due_at"]),
+        created(&read) + 600 * MINUTE + business_ms,
+        "{recomputed}"
+    );
+}
+
+#[tokio::test]
+async fn business_hours_policies_are_checked() {
+    let fixture = Fixture::new().await;
+    let path = format!("/projects/{}/sla", fixture.project_id);
+    let target = json!({"priority": "high", "resolution_minutes": 60, "business_hours": true});
+    let calendar = |timezone: &str, schedule: Value, holidays: Value| json!({"timezone": timezone, "schedule": schedule, "holidays": holidays});
+    let week = json!([{"day": 1, "start": "09:00", "end": "17:00"}]);
+    for (body, field) in [
+        // business_hours needs a calendar.
+        (json!({"targets": [target]}), "business_hours"),
+        (
+            json!({"targets": [target], "calendar": null}),
+            "business_hours",
+        ),
+        (
+            json!({"targets": [target], "calendar": calendar("Europe/Atlantis", week.clone(), json!([]))}),
+            "timezone",
+        ),
+        (
+            json!({"targets": [], "calendar": calendar("UTC", json!([]), json!([]))}),
+            "schedule",
+        ),
+        (
+            json!({"targets": [], "calendar": calendar("UTC", json!([
+                {"day": 2, "start": "09:00", "end": "12:00"},
+                {"day": 2, "start": "11:30", "end": "17:00"},
+            ]), json!([]))}),
+            "schedule",
+        ),
+        (
+            json!({"targets": [], "calendar": calendar("UTC", json!([{"day": 3, "start": "22:00", "end": "02:00"}]), json!([]))}),
+            "schedule",
+        ),
+        (
+            json!({"targets": [], "calendar": calendar("UTC", json!([{"day": 8, "start": "09:00", "end": "17:00"}]), json!([]))}),
+            "schedule",
+        ),
+        (
+            json!({"targets": [], "calendar": calendar("UTC", week.clone(), json!(["2026-02-30"]))}),
+            "holidays",
+        ),
+    ] {
+        let (status, problem) = fixture
+            .call(&fixture.owner, "PUT", &path, Some(body.clone()))
+            .await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{body}: {problem}"
+        );
+        assert!(
+            problem.to_string().contains(field),
+            "{body}: {problem} should name {field}"
+        );
+    }
+    // The public API refuses the same, and takes a valid calendar.
+    let write = fixture.token(ApiTokenScope::TasksWrite).await;
+    let (status, _) = fixture
+        .public(&write, "PUT", &path, Some(json!({"targets": [target]})))
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, saved) = fixture
+        .public(
+            &write,
+            "PUT",
+            &path,
+            Some(
+                json!({"targets": [target], "calendar": calendar("Europe/Amsterdam", json!([
+                {"day": 1, "start": "13:00", "end": "17:00"},
+                {"day": 1, "start": "08:30", "end": "12:00"},
+                {"day": 7, "start": "00:00", "end": "24:00"},
+            ]), json!(["2027-01-01", "2026-12-25"]))}),
+            ),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(
+        saved["calendar"]["schedule"],
+        json!([
+            {"day": 1, "start": "08:30", "end": "12:00"},
+            {"day": 1, "start": "13:00", "end": "17:00"},
+            {"day": 7, "start": "00:00", "end": "24:00"},
+        ])
+    );
+    assert_eq!(
+        saved["calendar"]["holidays"],
+        json!(["2026-12-25", "2027-01-01"])
+    );
+    // A policy without a calendar removes it.
+    let cleared = fixture
+        .ok(&fixture.owner, "PUT", &path, Some(json!({"targets": []})))
+        .await;
+    assert_eq!(cleared, json!({"targets": [], "calendar": null}));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Filter and sort
+// ---------------------------------------------------------------------------------------------
+
+/// `POST /tasks/query` ids for a filter and an order (`order_by`, `order_direction`).
+async fn query_ids(
+    fixture: &Fixture,
+    filter: Value,
+    order: (&str, &str),
+    limit: usize,
+) -> Vec<String> {
+    let mut ids = Vec::new();
+    let mut cursor = Value::Null;
+    loop {
+        let page = fixture
+            .ok(
+                &fixture.owner,
+                "POST",
+                "/tasks/query",
+                Some(json!({
+                    "filter": filter,
+                    "order_by": order.0,
+                    "order_direction": order.1,
+                    "show_completed": "all",
+                    "limit": limit,
+                    "cursor": cursor,
+                })),
+            )
+            .await;
+        ids.extend(
+            page["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|task| task["id"].as_str().unwrap().to_owned()),
+        );
+        cursor = page["next_cursor"].clone();
+        if cursor.is_null() {
+            return ids;
+        }
+    }
+}
+
+fn sla_filter(operator: &str, states: &[&str]) -> Value {
+    json!({"op": "and", "children": [{"field": "sla", "operator": operator, "value": states}]})
+}
+
+/// One task in each SLA state, by state name.
+async fn tasks_in_every_state(fixture: &Fixture) -> Vec<(&'static str, String)> {
+    fixture.set_policy().await;
+    let waiting = create_status(fixture, "Waiting on customer", "started", true).await;
+    let completed = fixture.status("completed").await;
+    let now = TimestampMillis::now().as_millis();
+    let mut tasks = Vec::new();
+    for (state, priority) in [
+        ("none", "none"),
+        ("running", "urgent"),
+        ("at_risk", "urgent"),
+        ("breached", "urgent"),
+        ("paused", "urgent"),
+        ("met", "urgent"),
+        ("met_late", "urgent"),
+    ] {
+        let task = fixture.create_task(priority, &[]).await;
+        tasks.push((state, task["id"].as_str().unwrap().to_owned()));
+    }
+    let id = |state: &str| tasks.iter().find(|(s, _)| *s == state).unwrap().1.clone();
+    let (at_risk, breached, paused, met, met_late) = (
+        id("at_risk"),
+        id("breached"),
+        id("paused"),
+        id("met"),
+        id("met_late"),
+    );
+    let set = |sql: &'static str, id: String, at: i64| async move {
+        sqlx::query(sql)
+            .bind(at)
+            .bind(id)
+            .execute(fixture.database.pool())
+            .await
+            .unwrap();
+    };
+    // Past its 80 % point (not yet warned by the scan).
+    set(
+        "UPDATE task_sla_timers SET warn_at = $1 WHERE task_id = $2",
+        at_risk,
+        now - MINUTE,
+    )
+    .await;
+    // Past its due time (not yet marked by the scan).
+    set(
+        "UPDATE task_sla_timers SET due_at = $1, warn_at = $1 WHERE task_id = $2 AND timer = 'first_response'",
+        breached,
+        now - MINUTE,
+    )
+    .await;
+    // Paused: past its due time, but a paused timer does not breach.
+    fixture
+        .patch(&paused, json!({"status_id": waiting["id"]}))
+        .await;
+    set(
+        "UPDATE task_sla_timers SET due_at = $1, warn_at = $1 WHERE task_id = $2",
+        paused,
+        now - MINUTE,
+    )
+    .await;
+    fixture.patch(&met, json!({"status_id": completed})).await;
+    set(
+        "UPDATE task_sla_timers SET due_at = $1 WHERE task_id = $2 AND timer = 'first_response'",
+        met_late.clone(),
+        now - MINUTE,
+    )
+    .await;
+    fixture
+        .patch(&met_late, json!({"status_id": completed}))
+        .await;
+    tasks
+}
+
+#[tokio::test]
+async fn the_sla_filter_matches_each_task_s_worst_state() {
+    let fixture = Fixture::new().await;
+    let tasks = tasks_in_every_state(&fixture).await;
+    let id_of = |state: &str| tasks.iter().find(|(s, _)| *s == state).unwrap().1.clone();
+    let sorted = |mut ids: Vec<String>| {
+        ids.sort();
+        ids
+    };
+    for (state, _) in &tasks {
+        let ids = query_ids(&fixture, sla_filter("is", &[state]), ("created", "asc"), 50).await;
+        assert_eq!(ids, [id_of(state)], "{state}");
+    }
+    // Any of several; `is_not` none of them.
+    let ids = query_ids(
+        &fixture,
+        sla_filter("is", &["breached", "at_risk"]),
+        ("created", "asc"),
+        50,
+    )
+    .await;
+    assert_eq!(
+        sorted(ids),
+        sorted(vec![id_of("breached"), id_of("at_risk")])
+    );
+    let ids = query_ids(
+        &fixture,
+        sla_filter("is_not", &["none", "met", "met_late"]),
+        ("created", "asc"),
+        50,
+    )
+    .await;
+    assert_eq!(
+        sorted(ids),
+        sorted(
+            ["running", "at_risk", "breached", "paused"]
+                .map(id_of)
+                .to_vec()
+        )
+    );
+    // A breach the scan recorded stays `breached` (also once it is past), a warning `at_risk`.
+    let (status, problem) = fixture
+        .call(
+            &fixture.owner,
+            "POST",
+            "/tasks/query",
+            Some(json!({
+                "filter": sla_filter("is", &["late"]),
+                "order_by": "created", "order_direction": "asc", "show_completed": "all",
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
+    let (status, _) = fixture
+        .call(
+            &fixture.owner,
+            "POST",
+            "/tasks/query",
+            Some(json!({
+                "filter": {"op": "and", "children": [{"field": "sla", "operator": "includes_any", "value": ["met"]}]},
+                "order_by": "created", "order_direction": "asc", "show_completed": "all",
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // The public API takes a comma-separated list.
+    let read = fixture.token(ApiTokenScope::TasksRead).await;
+    let (status, page) = fixture
+        .public(&read, "GET", "/tasks?sla=breached,paused", None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let ids: Vec<String> = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|task| task["id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        sorted(ids),
+        sorted(vec![id_of("breached"), id_of("paused")])
+    );
+    let (status, problem) = fixture
+        .public(&read, "GET", "/tasks?sla=breached,soon", None)
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{problem}");
+}
+
+#[tokio::test]
+async fn sla_due_orders_by_the_earliest_open_deadline() {
+    let fixture = Fixture::new().await;
+    fixture.set_policy().await;
+    let waiting = create_status(&fixture, "Waiting on customer", "started", true).await;
+    let completed = fixture.status("completed").await;
+    let now = TimestampMillis::now().as_millis();
+    let mut ids = Vec::new();
+    for priority in ["urgent", "urgent", "urgent", "none", "urgent", "urgent"] {
+        let task = fixture.create_task(priority, &[]).await;
+        ids.push(task["id"].as_str().unwrap().to_owned());
+    }
+    let [later, sooner, paused, no_timers, met, tied] = ids.clone().try_into().unwrap();
+    let due = |id: String, first: i64, resolution: i64| {
+        let pool = fixture.database.pool().clone();
+        async move {
+            for (timer, at) in [("first_response", first), ("resolution", resolution)] {
+                sqlx::query(
+                    "UPDATE task_sla_timers SET due_at = $1 WHERE task_id = $2 AND timer = $3",
+                )
+                .bind(at)
+                .bind(&id)
+                .bind(timer)
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+        }
+    };
+    // The earliest unmet timer counts.
+    due(later.clone(), now + 10 * MINUTE, now + 60 * MINUTE).await;
+    due(sooner.clone(), now + 90 * MINUTE, now + 5 * MINUTE).await;
+    due(tied.clone(), now + 10 * MINUTE, now + 60 * MINUTE).await;
+    // Paused for an hour, due 30 minutes ago: it sorts as due in 30 minutes.
+    fixture
+        .patch(&paused, json!({"status_id": waiting["id"]}))
+        .await;
+    due(paused.clone(), now - 30 * MINUTE, now + 500 * MINUTE).await;
+    sqlx::query("UPDATE task_sla_state SET paused_at = $1 WHERE task_id = $2")
+        .bind(now - 60 * MINUTE)
+        .bind(&paused)
+        .execute(fixture.database.pool())
+        .await
+        .unwrap();
+    // A completed task has no open timer: last, as a task without timers.
+    fixture.patch(&met, json!({"status_id": completed})).await;
+
+    let (first_tie, second_tie) = if later < tied {
+        (later.clone(), tied.clone())
+    } else {
+        (tied.clone(), later.clone())
+    };
+    let (first_last, second_last) = if no_timers < met {
+        (no_timers.clone(), met.clone())
+    } else {
+        (met.clone(), no_timers.clone())
+    };
+    let all = json!({"op": "and", "children": []});
+    for limit in [50, 2] {
+        let asc = query_ids(&fixture, all.clone(), ("sla_due", "asc"), limit).await;
+        assert_eq!(
+            asc,
+            [
+                sooner.clone(),
+                first_tie.clone(),
+                second_tie.clone(),
+                paused.clone(),
+                first_last.clone(),
+                second_last.clone()
+            ],
+            "asc, {limit} a page"
+        );
+        let desc = query_ids(&fixture, all.clone(), ("sla_due", "desc"), limit).await;
+        assert_eq!(
+            desc,
+            [
+                paused.clone(),
+                second_tie.clone(),
+                first_tie.clone(),
+                sooner.clone(),
+                second_last.clone(),
+                first_last.clone()
+            ],
+            "desc, {limit} a page"
+        );
+    }
+    // With an `sla` filter, pages keep the first page's time for the filter and the sort.
+    let open = sla_filter("is", &["running", "paused"]);
+    for limit in [1, 2, 50] {
+        assert_eq!(
+            query_ids(&fixture, open.clone(), ("sla_due", "asc"), limit).await,
+            [
+                sooner.clone(),
+                first_tie.clone(),
+                second_tie.clone(),
+                paused.clone()
+            ],
+            "filtered asc, {limit} a page"
+        );
+        assert_eq!(
+            query_ids(&fixture, open.clone(), ("sla_due", "desc"), limit).await,
+            [
+                paused.clone(),
+                second_tie.clone(),
+                first_tie.clone(),
+                sooner.clone()
+            ],
+            "filtered desc, {limit} a page"
+        );
+    }
+    // The legacy list takes `sort=sla_due` too.
+    let page = fixture
+        .ok(
+            &fixture.owner,
+            "GET",
+            &format!(
+                "/tasks?project_id={}&sort=sla_due&order=asc",
+                fixture.project_id
+            ),
+            None,
+        )
+        .await;
+    assert_eq!(page["items"][0]["id"], sooner.as_str());
+
+    // The public API: `sort=sla_due`, `order=asc` for the most urgent first, with cursors.
+    let read = fixture.token(ApiTokenScope::TasksRead).await;
+    let mut listed = Vec::new();
+    let mut path = "/tasks?sort=sla_due&order=asc&limit=4".to_owned();
+    loop {
+        let (status, page) = fixture.public(&read, "GET", &path, None).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        listed.extend(
+            page["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|task| task["id"].as_str().unwrap().to_owned()),
+        );
+        match page["next_cursor"].as_str() {
+            Some(cursor) => {
+                path = format!("/tasks?sort=sla_due&order=asc&limit=4&cursor={cursor}");
+            }
+            None => break,
+        }
+    }
+    assert_eq!(
+        listed,
+        [
+            sooner,
+            first_tie,
+            second_tie,
+            paused,
+            first_last,
+            second_last
+        ]
+    );
+    let (status, _) = fixture.public(&read, "GET", "/tasks?sort=sla", None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_status_resume_moves_many_business_hours_timers_quickly() {
+    use orbit_server::repositories::tasks::sla::{Calendar, Clock};
+
+    let fixture = Fixture::new().await;
+    let schedule: Vec<(u8, &str, &str)> = (1..=5).map(|day| (day, "09:00", "17:00")).collect();
+    let calendar = Calendar::new("UTC", &schedule, &[]).unwrap();
+    let clock = Clock::Business(&calendar);
+    fixture
+        .ok(
+            &fixture.owner,
+            "PUT",
+            &format!("/projects/{}/sla", fixture.project_id),
+            Some(json!({
+                "targets": [{"priority": "high", "first_response_minutes": 60, "resolution_minutes": 600, "business_hours": true}],
+                "calendar": {
+                    "timezone": "UTC",
+                    "schedule": (1..=5).map(|day| json!({"day": day, "start": "09:00", "end": "17:00"})).collect::<Vec<_>>(),
+                },
+            })),
+        )
+        .await;
+    let waiting = create_status(&fixture, "Waiting on customer", "started", true).await;
+    let waiting_id = waiting["id"].as_str().unwrap().to_owned();
+    let now = TimestampMillis::now().as_millis();
+    let day = 24 * 60 * MINUTE;
+    let mut ids = Vec::new();
+    for _ in 0..250 {
+        let task = fixture.create_task("high", &[]).await;
+        ids.push(task["id"].as_str().unwrap().to_owned());
+    }
+    // Paused for about 60 days: most since the same moment, every tenth a few hours apart.
+    for (index, id) in ids.iter().enumerate() {
+        let paused_at = if index % 10 == 0 {
+            now - 60 * day + (index as i64) * 60 * MINUTE
+        } else {
+            now - 60 * day
+        };
+        sqlx::query("UPDATE tasks SET status_id = $1 WHERE id = $2")
+            .bind(&waiting_id)
+            .bind(id)
+            .execute(fixture.database.pool())
+            .await
+            .unwrap();
+        sqlx::query("UPDATE task_sla_state SET paused_at = $1 WHERE task_id = $2")
+            .bind(paused_at)
+            .bind(id)
+            .execute(fixture.database.pool())
+            .await
+            .unwrap();
+    }
+    let rows_before: Vec<(String, String, i64, i64)> = sqlx::query_as(
+        "SELECT t.task_id, t.timer, t.due_at, s.paused_at FROM task_sla_timers t \
+         JOIN task_sla_state s ON s.task_id = t.task_id",
+    )
+    .fetch_all(fixture.database.pool())
+    .await
+    .unwrap();
+    assert_eq!(rows_before.len(), 500);
+
+    let before = TimestampMillis::now().as_millis();
+    let started = std::time::Instant::now();
+    fixture
+        .ok(
+            &fixture.owner,
+            "PATCH",
+            &format!("/projects/{}/statuses/{waiting_id}", fixture.project_id),
+            Some(json!({
+                "name": "Waiting on customer", "color": "#aabbcc", "category": "started",
+                "position": waiting["position"], "pauses_sla": false,
+                "expected_version": waiting["version"],
+            })),
+        )
+        .await;
+    let elapsed = started.elapsed();
+    let after = TimestampMillis::now().as_millis();
+    assert!(
+        elapsed < std::time::Duration::from_secs(2),
+        "the resume took {elapsed:?}"
+    );
+
+    for (task_id, timer, due_before, paused_at) in rows_before {
+        let (due_at, warn_at, target): (i64, i64, i64) = sqlx::query_as(
+            "SELECT due_at, warn_at, target_minutes FROM task_sla_timers WHERE task_id = $1 AND timer = $2",
+        )
+        .bind(&task_id)
+        .bind(&timer)
+        .fetch_one(fixture.database.pool())
+        .await
+        .unwrap();
+        let low = clock.add(due_before, clock.between(paused_at, before));
+        let high = clock.add(due_before, clock.between(paused_at, after));
+        assert!(
+            (low..=high).contains(&due_at),
+            "{task_id} {timer}: {due_at} not in {low}..={high}"
+        );
+        assert_eq!(warn_at, clock.sub(due_at, target * MINUTE / 5));
+        let (paused, business): (Option<i64>, i64) = sqlx::query_as(
+            "SELECT paused_at, paused_business_ms FROM task_sla_state WHERE task_id = $1",
+        )
+        .bind(&task_id)
+        .fetch_one(fixture.database.pool())
+        .await
+        .unwrap();
+        assert_eq!(paused, None);
+        assert!(
+            (clock.between(paused_at, before)..=clock.between(paused_at, after))
+                .contains(&business),
+            "{task_id}: business pause {business}"
+        );
+    }
 }

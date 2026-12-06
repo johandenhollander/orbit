@@ -29,13 +29,13 @@ use crate::repositories::pages::{PageError, PageRepository};
 use crate::repositories::task_recurrences::TaskRecurrence;
 use crate::repositories::tasks::{
     CommentRecord, ImportedComment, ImportedTask, LabelRecord, MilestoneRecord, ProjectRecord,
-    SortOrder, StatusRecord, TaskError, TaskRepository, TaskSort,
+    StatusRecord, TaskError, TaskRepository,
 };
 use crate::token_api::{
     AssigneeFilter, CommentImport, CycleRelative, CycleView, DOC_TOO_LARGE_DETAIL, DocMove,
     DocPatch, DocVersionView, DocView, Me, MemberView, MovedDocView, Named, NewComment, NewDoc,
     NewTask, TaskPatch, TaskQuery, TaskView, TokenApi, TokenApiError, Written, parse_cycle_filter,
-    parse_due_bound, parse_milestone_filter,
+    parse_due_bound, parse_milestone_filter, parse_sla_states, parse_task_sort,
 };
 use crate::workspace_export::{
     ExportError, ExportMode, WorkspaceExport, WorkspaceExportService, WorkspaceExportStatus,
@@ -994,11 +994,18 @@ struct TasksQuery {
     status_id: Option<Id>,
     /// A member's user ID, or `none` for tasks without an assignee.
     assignee_id: Option<String>,
-    /// `created_at` (default), `updated_at`, `priority`, `due_date`, `title` or `estimate`
-    /// (tasks without an estimate last).
+    /// `created_at` (default), `updated_at`, `priority`, `due_date`, `title`, `estimate`
+    /// (tasks without an estimate last) or `sla_due` (the earliest due time of the task's open SLA
+    /// timers, a paused task's extended by the running pause; tasks without an open timer last).
     sort: Option<String>,
-    /// `desc` (default) or `asc`. With `sort=priority`, `desc` lists `urgent` first.
+    /// `desc` (default) or `asc`. With `sort=priority`, `desc` lists `urgent` first; with
+    /// `sort=sla_due`, `asc` lists the most urgent deadline first.
     order: Option<String>,
+    /// Only tasks in one of these SLA states, separated by commas: `breached`, `at_risk`,
+    /// `paused`, `running`, `met`, `met_late` (every timer met, at least one late) or `none` (no
+    /// timers). Each task has one state, the worst that applies, in this order.
+    #[param(example = "breached,at_risk")]
+    sla: Option<String>,
     #[param(value_type = Option<String>)]
     label_id: Option<Id>,
     /// `none`, `low`, `medium`, `high` or `urgent`.
@@ -1598,31 +1605,15 @@ async fn list_tasks(
         },
     };
     // Without `sort` and `order`, a view keeps its own order.
-    let default_order = query.sort.is_none() && query.order.is_none();
-    let sort = match query.sort.as_deref() {
-        None | Some("created_at") => TaskSort::CreatedAt,
-        Some("updated_at") => TaskSort::UpdatedAt,
-        Some("priority") => TaskSort::Priority,
-        Some("due_date") => TaskSort::DueDate,
-        Some("title") => TaskSort::Title,
-        Some("estimate") => TaskSort::Estimate,
-        Some(_) => {
-            return ctx.invalid(
-                "sort must be created_at, updated_at, priority, due_date, title or estimate.",
-            );
-        }
+    let sort = match parse_task_sort(query.sort.as_deref(), query.order.as_deref()) {
+        Ok(sort) => sort,
+        Err(TokenApiError::Invalid(message)) => return ctx.invalid(message),
+        Err(_) => return ctx.invalid("sort or order is invalid."),
     };
-    let order = match query.order.as_deref() {
-        None | Some("desc") => SortOrder::Desc,
-        Some("asc") => SortOrder::Asc,
-        Some(_) => return ctx.invalid("order must be asc or desc."),
-    };
-    // The repository ranks urgent lowest (ascending is urgent first, as in the app's views);
-    // here `desc` means the highest priority first, like the other sorts.
-    let order = match (&sort, order) {
-        (TaskSort::Priority, SortOrder::Desc) => SortOrder::Asc,
-        (TaskSort::Priority, SortOrder::Asc) => SortOrder::Desc,
-        (_, order) => order,
+    let sla = match query.sla.as_deref().map(parse_sla_states).transpose() {
+        Ok(sla) => sla,
+        Err(TokenApiError::Invalid(message)) => return ctx.invalid(message),
+        Err(_) => return ctx.invalid("sla is invalid."),
     };
     let result = async {
         let api = s
@@ -1665,7 +1656,8 @@ async fn list_tasks(
                 .optional_task_id(query.parent_task_id.as_deref())
                 .await?,
             view_id: query.view_id,
-            sort: (!default_order).then_some((sort, order)),
+            sla,
+            sort,
             cursor: query.cursor,
             limit: query.limit,
         })

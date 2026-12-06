@@ -6,7 +6,7 @@ import type { WorkspaceRecord } from '@orbit/api/generated/types.gen'
 import { hidesTaskKey } from '@orbit/api/taskProperties'
 
 export type GroupOp = 'and' | 'or'
-export type FilterField = 'status' | 'status_category' | 'assignee' | 'creator' | 'label' | 'priority' | 'project' | 'parent' | 'sub_issues' | 'due_date' | 'created_at' | 'updated_at' | 'text' | 'milestone' | 'cycle' | 'estimate' | 'custom_field'
+export type FilterField = 'status' | 'status_category' | 'assignee' | 'creator' | 'label' | 'priority' | 'project' | 'parent' | 'sub_issues' | 'due_date' | 'created_at' | 'updated_at' | 'text' | 'milestone' | 'cycle' | 'estimate' | 'sla' | 'custom_field'
 export type FilterOperator = 'is' | 'is_not' | 'is_empty' | 'is_not_empty' | 'includes_any' | 'includes_all' | 'excludes' | 'before' | 'after' | 'between' | 'contains' | 'less_than' | 'greater_than'
 export type DateValue = { absolute: string } | { relative: 'today' | 'start_of_week' | 'end_of_week'; offset_days?: number }
 /** `field_id` names the custom task field of a `custom_field` condition; other fields never carry it. */
@@ -15,7 +15,7 @@ export type FilterGroup = { op: GroupOp; children: FilterNode[] }
 export type FilterNode = FilterGroup | Condition
 export type Layout = 'list' | 'board' | 'timeline'
 export type GroupBy = 'status' | 'assignee' | 'priority' | 'project' | 'label' | 'milestone' | 'cycle' | 'none'
-export type OrderBy = 'manual' | 'priority' | 'created' | 'updated' | 'title' | 'due_date' | 'estimate' | 'custom_field'
+export type OrderBy = 'manual' | 'priority' | 'created' | 'updated' | 'title' | 'due_date' | 'estimate' | 'sla_due' | 'custom_field'
 export type TaskProperty = 'id' | 'status' | 'assignee' | 'priority' | 'project' | 'milestone' | 'cycle' | 'estimate' | 'due_date' | 'labels' | 'created' | 'updated' | 'sub_issue_progress'
 export type ShowCompleted = 'all' | 'past_week' | 'past_month' | 'none'
 export type SubIssuesMode = 'nested' | 'flat' | 'hidden'

@@ -10,9 +10,9 @@ const zoneLabel = (zone: string) => zone.replaceAll('_', ' ')
 
 /**
  * The time zone of the profile: a searchable list of the IANA zones this browser knows, the zone of this device in
- * one click, and a way to have none. `value` is the IANA name, `''` for none.
+ * one click, and a way to have none (`clearable`, on by default). `value` is the IANA name, `''` for none.
  */
-export function TimeZonePicker({ id, value, onChange }: { id: string; value: string; onChange: (zone: string) => void }) {
+export function TimeZonePicker({ id, value, onChange, clearable = true }: { id: string; value: string; onChange: (zone: string) => void; clearable?: boolean }) {
   const [open, setOpen] = useState(false)
   // the list of the browser lacks `UTC`, and a saved zone must always be in it
   const [known] = useState(timeZones)
@@ -61,7 +61,7 @@ export function TimeZonePicker({ id, value, onChange }: { id: string; value: str
             Use my current time zone
           </Button>
         ) : null}
-        {value ? (
+        {value && clearable ? (
           <Button type="button" variant="link" size="xs" className="h-auto p-0 text-muted-foreground" onClick={() => onChange('')}>
             Clear
           </Button>

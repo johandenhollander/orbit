@@ -5,8 +5,7 @@ use orbit_platform::{Id, TimestampMillis};
 use super::{Authorized, Result, TokenApiError, valid_color, valid_name};
 use crate::repositories::api_tokens::ApiTokenScope;
 use crate::repositories::tasks::{
-    LabelRecord, ProjectAutomationPatch, ProjectRecord, ProjectSla, SlaTarget, StatusRecord,
-    TaskError,
+    LabelRecord, ProjectAutomationPatch, ProjectRecord, ProjectSla, StatusRecord, TaskError,
 };
 use crate::task_import::category_color;
 
@@ -38,12 +37,8 @@ impl Authorized<'_> {
             .await?)
     }
 
-    /// Replaces the SLA policy of an approved project; an empty list removes it.
-    pub async fn set_project_sla(
-        &self,
-        project_id: Id,
-        targets: Vec<SlaTarget>,
-    ) -> Result<ProjectSla> {
+    /// Replaces the SLA policy and calendar of an approved project; an empty list removes it.
+    pub async fn set_project_sla(&self, project_id: Id, policy: ProjectSla) -> Result<ProjectSla> {
         self.need(ApiTokenScope::TasksWrite)?;
         if !self.approved(project_id) {
             return Err(TokenApiError::NotAvailable);
@@ -55,7 +50,7 @@ impl Authorized<'_> {
                 p.workspace_id,
                 project_id,
                 p.actor_id,
-                targets,
+                policy,
                 self.request_id,
                 TimestampMillis::now(),
             )

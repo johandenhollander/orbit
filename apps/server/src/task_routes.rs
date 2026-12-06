@@ -967,8 +967,8 @@ async fn get_project_sla(
         .map_err(|error| task_problem(error, instance, request_id.as_ref()))
 }
 
-/// Replaces the project's SLA policy; an empty `targets` list removes it. Needs the right to
-/// manage the project.
+/// Replaces the project's SLA policy and business-hours calendar; an empty `targets` list
+/// removes the policy, a `null` calendar the calendar. Needs the right to manage the project.
 #[utoipa::path(put, path = "/api/v1/workspaces/{workspace_id}/projects/{project_id}/sla", params(("workspace_id" = String, Path), ("project_id" = String, Path)), request_body = ProjectSla, responses((status = 200, body = ProjectSla)))]
 async fn set_project_sla(
     State(state): State<TaskState>,
@@ -987,7 +987,7 @@ async fn set_project_sla(
             workspace_id,
             project_id,
             actor_id,
-            body.targets,
+            body,
             request_id_value(request_id.as_ref()),
             TimestampMillis::now(),
         )
@@ -1766,6 +1766,7 @@ async fn list_tasks(
         "updated_at" => TaskSort::UpdatedAt,
         "due_date" => TaskSort::DueDate,
         "estimate" => TaskSort::Estimate,
+        "sla_due" => TaskSort::SlaDue,
         _ => return Err(validation("sort", &instance, request_id.as_ref())),
     };
     let order = match query.order.as_str() {
@@ -1921,6 +1922,7 @@ pub(crate) fn task_order_by_field(
         OrderBy::DueDate => TaskSort::DueDate,
         OrderBy::Estimate => TaskSort::Estimate,
         OrderBy::CustomField => TaskSort::CustomField(field_id?),
+        OrderBy::SlaDue => TaskSort::SlaDue,
     };
     let order = match (order_by, direction) {
         (OrderBy::Manual, _) | (_, OrderDirection::Asc) => SortOrder::Asc,

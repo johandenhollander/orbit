@@ -309,20 +309,41 @@ curl -sS "$ORBIT_WS/projects/$PROJECT_ID/cycles" \
 ```
 
 `GET /workspaces/{workspace_id}/projects/{project_id}/sla`. Scope: `tasks:read`. The project's
-SLA policy: `{targets: [{priority, first_response_minutes, resolution_minutes}]}`, most urgent
-first. `priority` is `urgent`, `high`, `medium` or `low`; a target is 1 to 527,040 minutes, or
-`null` for no timer. An empty list means the project has no SLA.
+SLA policy: `{targets: [{priority, first_response_minutes, resolution_minutes, business_hours}],
+calendar}`, most urgent first. `priority` is `urgent`, `high`, `medium` or `low`; a target is 1
+to 527,040 minutes, or `null` for no timer. An empty list means the project has no SLA.
+`business_hours: true` makes the priority's timers count only the open hours of `calendar`;
+`false` counts 24/7. `calendar` is `null`, or the project's business hours:
+`{timezone, schedule: [{day, start, end}], holidays}`. `timezone` is an IANA name such as
+`Europe/Amsterdam`; `day` is the ISO weekday (1 is Monday, 7 is Sunday); `start` and `end` are
+local `HH:MM` on the same day (`end` after `start`, `24:00` for the end of the day); `holidays` are
+closed days `YYYY-MM-DD`. A timer that counts business hours starts at the next opening when the
+task is created outside them, skips closed days and holidays, and keeps the local opening times
+across daylight-saving changes.
 
 `PUT /workspaces/{workspace_id}/projects/{project_id}/sla`. Scope: `tasks:write`. Body: the same
-object; it replaces the policy, and `{"targets": []}` removes it. Each priority at most once (422
-otherwise). The token's creator must be allowed to manage the project (403 otherwise). New targets
+object; it replaces the policy and the calendar. `{"targets": []}` removes the policy, and a
+`null` or missing `calendar` removes the business hours; `business_hours` defaults to `false`
+and `holidays` to `[]`. 422 (with `errors` naming the field) for a priority given twice, a target
+out of range, `business_hours` without a calendar (`business_hours`), an unknown time zone
+(`calendar.timezone`), a week without open intervals, more than 4 intervals a day, overlapping or
+reversed intervals (`calendar.schedule`), or more than 400 or invalid holidays
+(`calendar.holidays`). The response orders the intervals and sorts the holidays. The token's
+creator must be allowed to manage the project (403 otherwise). New targets and a new calendar
 apply to tasks created afterwards, and to an open task at its next priority change or project
 move: due times that tasks already have do not move. Answers 200 with the policy.
 
 ```bash
 curl -sS -X PUT "$ORBIT_WS/projects/$PROJECT_ID/sla" \
   -H "Authorization: Bearer $ORBIT_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"targets":[{"priority":"urgent","first_response_minutes":30,"resolution_minutes":240}]}'
+  -d '{"targets":[
+        {"priority":"urgent","first_response_minutes":30,"resolution_minutes":240},
+        {"priority":"high","first_response_minutes":60,"resolution_minutes":960,"business_hours":true}],
+      "calendar":{"timezone":"Europe/Amsterdam",
+        "schedule":[{"day":1,"start":"09:00","end":"17:00"},{"day":2,"start":"09:00","end":"17:00"},
+                    {"day":3,"start":"09:00","end":"17:00"},{"day":4,"start":"09:00","end":"17:00"},
+                    {"day":5,"start":"09:00","end":"17:00"}],
+        "holidays":["2026-12-25","2026-12-26"]}}'
 ```
 
 `GET /workspaces/{workspace_id}/members?cursor&limit`. Scope: `tasks:read`. The
@@ -408,13 +429,14 @@ priority, and is `null` otherwise:
 ```json
 "sla": {
   "paused": false,
-  "first_response": { "target_minutes": 30, "due_at": "…", "met_at": null, "breached_at": null, "state": "at_risk" },
-  "resolution": { "target_minutes": 240, "due_at": "…", "met_at": null, "breached_at": null, "state": "running" }
+  "first_response": { "target_minutes": 30, "due_at": "…", "business_hours": false, "warn_at": "…", "met_at": null, "breached_at": null, "state": "at_risk" },
+  "resolution": { "target_minutes": 240, "due_at": "…", "business_hours": true, "warn_at": "…", "met_at": null, "breached_at": null, "state": "running" }
 }
 ```
 
 A timer without a target is `null`. `due_at` is the creation time plus the target plus the time the
-task spent in statuses with `pauses_sla`. The first response is met by the first comment of a
+task spent in statuses with `pauses_sla`; with `business_hours`, all three count only the open hours
+of the project's calendar. `warn_at` is the moment 80 % of the target has passed, in the same clock. The first response is met by the first comment of a
 workspace member who is not a guest and not the task's creator (comments of imports and service
 accounts do not count), or by the resolution when no one answered first; the resolution when the
 task enters a `completed`, `cancelled` or `duplicate` status, and a reopen clears it (not the first
@@ -434,14 +456,27 @@ exclusive, and tasks without a due date never match), `has_due_date` (`true` or 
 `parent_task_id` (only the direct sub-issues
 of this task, as a UUID or an identifier such as `ENG-12`; the task must be in an approved project), `q` (text in the title or description, or an
 identifier), `sort` (`created_at`, `updated_at`, `priority`, `due_date`,
-`title` or `estimate`; default `created_at`; tasks without an estimate come last), `order` (`desc` or `asc`; default `desc`; with
+`title`, `estimate` or `sla_due`; default `created_at`; tasks without an estimate come last), `order` (`desc` or `asc`; default `desc`; with
 `sort=priority`, `desc` gives `urgent` first and `none` last),
+`sla` (SLA states separated by commas, any of: `breached`, `at_risk`, `paused`, `running`, `met`,
+`met_late` or `none`; each task has the worst state that applies: an open timer breached or past
+its due time while not paused, then one warned or past `warn_at`, then paused, then running; with
+every timer met, `met_late` when one was late and `met` otherwise; `none` without timers),
 `view_id` (only the tasks of a saved view from `GET /views`, with its filter, its "show completed" option
 and, without `sort` and `order`, its order; personal tokens only), `cursor` and `limit`. Keep the same parameters when you send `cursor`.
 
 ```bash
 curl -sS -G "$ORBIT_WS/tasks" -H "Authorization: Bearer $ORBIT_TOKEN" \
   --data-urlencode "project_id=$PROJECT_ID" --data-urlencode 'q=login' -d limit=20
+```
+
+`sort=sla_due` orders by the earliest due time of the task's open SLA timers (a paused task's
+extended by the running pause); tasks without an open timer come last in both directions. Use
+`order=asc` for the most urgent first. Open SLA work, breaches first and then the next deadline:
+
+```bash
+curl -sS -G "$ORBIT_WS/tasks" -H "Authorization: Bearer $ORBIT_TOKEN" \
+  -d sla=breached,at_risk,running -d sort=sla_due -d order=asc
 ```
 
 Overdue tasks, oldest first:

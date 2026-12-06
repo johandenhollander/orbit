@@ -81,3 +81,13 @@ test('custom chips from the web read as text, and are complete per operator', ()
   expect(isCompleteCondition({ field: 'custom_field', field_id: 'f-size', operator: 'is', value: [] })).toBe(false)
   expect(isCompleteCondition({ field: 'custom_field', operator: 'is_empty' })).toBe(false)
 })
+
+test('the SLA filter lists the task SLA states, and the SLA due ordering travels in the query', () => {
+  expect(filterTargets({ ...options, projectId: null }).map(targetKey)).toContain('sla')
+  const condition: Condition = { field: 'sla', operator: 'is', value: ['breached', 'at_risk'] }
+  expect(conditionMeta(condition, options).label).toBe('SLA')
+  expect(valueSummary(condition, options, '#000')).toBe('Breached, At risk')
+  expect(isCompleteCondition({ field: 'sla', operator: 'is', value: [] })).toBe(false)
+  expect(isCompleteCondition({ field: 'sla', operator: 'is_not', value: ['none'] })).toBe(true)
+  expect(taskQueryBody({ op: 'and', children: [condition] }, { ...DEFAULT_DISPLAY, order_by: 'sla_due', order_direction: 'asc' })).toMatchObject({ order_by: 'sla_due', order_direction: 'asc' })
+})

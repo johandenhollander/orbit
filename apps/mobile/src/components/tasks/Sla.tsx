@@ -1,4 +1,4 @@
-import { SLA_TIMER_LABELS, slaChip, type SlaTimerSummary, slaTimers, slaTone } from '@orbit/api/sla'
+import { SLA_BUSINESS_HOURS_NOTE, SLA_TIMER_LABELS, slaChip, type SlaTimerSummary, slaTimers, slaTone } from '@orbit/api/sla'
 import type { TaskSla } from '@orbit/api/generated/types.gen'
 import { useSyncExternalStore } from 'react'
 import { View } from 'react-native'
@@ -62,8 +62,10 @@ function SlaTimerRow({ sla, timer }: { sla: TaskSla; timer: SlaTimerSummary }) {
   const tone = slaTone(timer.state)
   const color = useToneColor(tone)
   const label = SLA_TIMER_LABELS[timer.kind]
+  const business = Boolean((timer.kind === 'first_response' ? sla.first_response : sla.resolution)?.business_hours)
+  const muted = useToneColor('muted')
   return (
-    <HelpTip text={slaTimerDetail(sla, timer)} label={`${label}: ${timer.label}`} className="-ml-2 h-7 max-w-full flex-row items-center gap-1.5 px-1.5 rounded-lg active:bg-muted">
+    <HelpTip text={slaTimerDetail(sla, timer)} label={`${label}: ${timer.label}${business ? `, ${SLA_BUSINESS_HOURS_NOTE.toLowerCase()}` : ''}`} className="-ml-2 h-7 max-w-full flex-row items-center gap-1.5 px-1.5 rounded-lg active:bg-muted">
       <Icon name="clock" size={14} color={color} />
       <Text numberOfLines={1} className="font-noto-medium text-[12px] leading-[16px] text-muted-foreground">
         {label}
@@ -71,6 +73,7 @@ function SlaTimerRow({ sla, timer }: { sla: TaskSla; timer: SlaTimerSummary }) {
       <Text numberOfLines={1} className={`shrink font-noto-medium text-[12px] leading-[16px] ${slaTextClass(tone, scheme)}`}>
         {timer.label}
       </Text>
+      {business ? <Icon name="briefcase" size={13} color={muted} /> : null}
     </HelpTip>
   )
 }

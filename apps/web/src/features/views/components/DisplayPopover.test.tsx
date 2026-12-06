@@ -8,15 +8,19 @@ import { displayFields } from '../displayMeta'
 import { TASK_FIELDS } from '../testFixtures'
 import { DEFAULT_DISPLAY, type DisplayOptions } from '../viewState'
 import { DisplayPopover } from './DisplayPopover'
+import { WorkspaceContext } from '@/features/workspaces/workspaceContext'
+import { testWorkspace } from '@/test/workspace'
+
+const workspace = testWorkspace('owner')
 
 function Harness({ initial = DEFAULT_DISPLAY, fields }: { initial?: DisplayOptions; fields?: TaskField[] }) {
   const [display, setDisplay] = useState(initial)
   return (
-    <>
+    <WorkspaceContext.Provider value={{ workspace, workspaces: [workspace], selectWorkspace: () => {} }}>
       <input aria-label="Other field" />
       <DisplayPopover display={display} defaultDisplay={DEFAULT_DISPLAY} onChange={(patch) => setDisplay((current) => ({ ...current, ...patch }))} fields={fields} />
       <output data-testid="display">{JSON.stringify(display)}</output>
-    </>
+    </WorkspaceContext.Provider>
   )
 }
 
@@ -94,6 +98,15 @@ test('property chips, empty groups, and reset to default', async () => {
   await userEvent.click(view.getByRole('button', { name: 'Reset to default' }))
   expect(read(view)).toEqual(DEFAULT_DISPLAY)
   expect((view.getByRole('button', { name: 'Reset to default' }) as HTMLButtonElement).disabled).toBe(true)
+})
+
+test('the ordering offers SLA due, the earliest open SLA deadline', async () => {
+  const view = render(<Harness />)
+  open(view)
+  fireEvent.click(view.getByRole('combobox', { name: 'Ordering' }))
+  await userEvent.click(await view.findByRole('option', { name: 'SLA due' }))
+  expect(read(view).order_by).toBe('sla_due')
+  expect((view.getByRole('button', { name: 'Ascending' }) as HTMLButtonElement).disabled).toBe(false)
 })
 
 test('ordering hides on timeline, where rows always follow dates', async () => {

@@ -2912,7 +2912,7 @@ export type FcmDeviceRecord = {
     label: string;
 };
 
-export type FilterField = 'status' | 'status_category' | 'assignee' | 'creator' | 'label' | 'priority' | 'project' | 'due_date' | 'created_at' | 'updated_at' | 'text' | 'parent' | 'sub_issues' | 'milestone' | 'cycle' | 'estimate' | 'custom_field';
+export type FilterField = 'status' | 'status_category' | 'assignee' | 'creator' | 'label' | 'priority' | 'project' | 'due_date' | 'created_at' | 'updated_at' | 'text' | 'parent' | 'sub_issues' | 'milestone' | 'cycle' | 'estimate' | 'custom_field' | 'sla';
 
 /**
  * An AND/OR group. An empty group matches every task.
@@ -7170,7 +7170,7 @@ export type OrbitImportUploadBody = {
     file: Blob | File;
 };
 
-export type OrderBy = 'manual' | 'priority' | 'created' | 'updated' | 'title' | 'due_date' | 'estimate' | 'custom_field';
+export type OrderBy = 'manual' | 'priority' | 'created' | 'updated' | 'title' | 'due_date' | 'estimate' | 'custom_field' | 'sla_due';
 
 export type OrderDirection = 'asc' | 'desc';
 
@@ -8292,6 +8292,7 @@ export type ProjectRecord = {
  * A project's SLA policy. An empty list means the project has no SLA.
  */
 export type ProjectSla = {
+    calendar: null | ProjectSlaCalendar;
     /**
      * The priorities with a target, most urgent first. A priority without a target is left out.
      */
@@ -8299,9 +8300,52 @@ export type ProjectSla = {
 };
 
 /**
+ * A project's business hours: when the timers of business-hours targets run.
+ */
+export type ProjectSlaCalendar = {
+    /**
+     * Closed days (`YYYY-MM-DD`, whole days in `timezone`), at most 400. The response sorts
+     * them and drops duplicates.
+     */
+    holidays?: Array<string>;
+    /**
+     * The open intervals of the week: at least one, at most 4 a day, without overlap. The
+     * response orders them by day and start.
+     */
+    schedule: Array<ProjectSlaInterval>;
+    /**
+     * An IANA time zone, such as `Europe/Amsterdam`.
+     */
+    timezone: string;
+};
+
+/**
+ * One open interval of a weekday, in the calendar's time zone.
+ */
+export type ProjectSlaInterval = {
+    /**
+     * The ISO weekday: 1 is Monday, 7 is Sunday.
+     */
+    day: number;
+    /**
+     * `HH:MM` after `start` on the same day; `24:00` is the end of the day.
+     */
+    end: string;
+    /**
+     * `HH:MM`, `00:00` to `23:59`.
+     */
+    start: string;
+};
+
+/**
  * One priority of a project's SLA policy.
  */
 export type ProjectSlaTarget = {
+    /**
+     * The priority's timers count only the open hours of `calendar`, which must then be set.
+     * Default: false (24/7).
+     */
+    business_hours?: boolean;
     /**
      * Minutes until the first response (1 to 527,040); `null` for no first-response timer.
      */
@@ -12230,7 +12274,13 @@ export type TaskSlaTimer = {
      */
     breached_at: string | null;
     /**
-     * The deadline: the creation time plus the target and the time spent in pausing statuses.
+     * The timer counts only the open hours of the project's calendar (it took the flag of its
+     * priority's target when it started, or at its last priority change or move).
+     */
+    business_hours: boolean;
+    /**
+     * The deadline: the creation time plus the target and the time spent in pausing statuses,
+     * counted in business hours when `business_hours` is true.
      */
     due_at: string;
     /**
@@ -12247,6 +12297,11 @@ export type TaskSlaTimer = {
      * The target, in minutes.
      */
     target_minutes: number;
+    /**
+     * When 80 % of the target has passed (in business hours for a business-hours timer): the
+     * timer is `at_risk` from then on.
+     */
+    warn_at: string;
 };
 
 /**
@@ -23944,14 +23999,22 @@ export type PublicListTasksData = {
          */
         assignee_id?: string;
         /**
-         * `created_at` (default), `updated_at`, `priority`, `due_date`, `title` or `estimate`
-         * (tasks without an estimate last).
+         * `created_at` (default), `updated_at`, `priority`, `due_date`, `title`, `estimate`
+         * (tasks without an estimate last) or `sla_due` (the earliest due time of the task's open SLA
+         * timers, a paused task's extended by the running pause; tasks without an open timer last).
          */
         sort?: string;
         /**
-         * `desc` (default) or `asc`. With `sort=priority`, `desc` lists `urgent` first.
+         * `desc` (default) or `asc`. With `sort=priority`, `desc` lists `urgent` first; with
+         * `sort=sla_due`, `asc` lists the most urgent deadline first.
          */
         order?: string;
+        /**
+         * Only tasks in one of these SLA states, separated by commas: `breached`, `at_risk`,
+         * `paused`, `running`, `met`, `met_late` (every timer met, at least one late) or `none` (no
+         * timers). Each task has one state, the worst that applies, in this order.
+         */
+        sla?: string;
         label_id?: string;
         /**
          * `none`, `low`, `medium`, `high` or `urgent`.

@@ -8,6 +8,8 @@ const now = new Date('2026-12-05T12:00:00Z')
 const timer = (fields: Partial<NonNullable<TaskSla['first_response']>>) => ({
   target_minutes: 30,
   due_at: '2026-12-05T12:20:00Z',
+  warn_at: '2026-12-05T12:14:00Z',
+  business_hours: false,
   met_at: null,
   breached_at: null,
   state: 'running',
@@ -34,4 +36,13 @@ test('a tap names the due time and when the timer was met or breached', () => {
   expect(slaTimerDetail(sla, resolution!, 'en-US').split('\n')[1]).toStartWith('Breached ')
   const paused = { ...sla, paused: true, resolution: timer({ state: 'paused' }) } as TaskSla
   expect(slaTimerDetail(paused, slaTimers(paused, now)[1]!, 'en-US')).toEndWith('Paused while the task waits')
+})
+
+test('a tap says when a running timer turns at risk, and that a business-hours timer counts only open hours', () => {
+  const sla = { paused: false, first_response: null, resolution: timer({ business_hours: true }) } as TaskSla
+  const detail = slaTimerDetail(sla, slaTimers(sla, now)[0]!, 'en-US').split('\n')
+  expect(detail[1]).toStartWith('At risk from ')
+  expect(detail.at(-1)).toBe('Counts business hours only')
+  const plain = { ...sla, resolution: timer({}) } as TaskSla
+  expect(slaTimerDetail(plain, slaTimers(plain, now)[0]!, 'en-US')).not.toContain('business hours')
 })

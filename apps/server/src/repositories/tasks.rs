@@ -544,6 +544,9 @@ pub enum TaskSort {
     /// A task field's value (`task_filter::push_custom_sort_key`); tasks without one sort last
     /// in both directions.
     CustomField(Id),
+    /// The earliest due time of the open SLA timers (`sla::push_due_key`); tasks without an open
+    /// timer sort last in both directions.
+    SlaDue,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -2042,15 +2045,37 @@ impl TaskRepository {
         task_filter::validate_custom_fields(&filter.tree, &custom_fields)?;
         let backend = self.database.backend();
         let fingerprint = task_fingerprint(workspace_id, filter);
-        // A custom field sorts by (has value, value, id); every other sort by (value, id).
-        let sort_key = custom_sort.map(|field_id| {
-            let spec = custom_fields.get(&field_id);
-            let key_type = task_filter::custom_sort_key_type(spec);
-            let push_key = move |query: &mut SqlBuilder| {
-                task_filter::push_custom_sort_key(query, field_id, spec, backend);
-            };
-            (key_type, push_key)
+        // A custom field and the SLA due time sort by (has value, value, id); every other sort by
+        // (value, id). The SLA key depends on the time (a running pause extends a due time), so
+        // its pages keep the time of the first page.
+        let keyed = if custom_sort.is_some() || filter.sort == TaskSort::SlaDue {
+            keyed_cursor(cursor, &fingerprint)?
+        } else {
+            None
+        };
+        let sla_now = (filter.sort == TaskSort::SlaDue).then(|| {
+            keyed
+                .as_ref()
+                .and_then(|(_, _, pinned)| *pinned)
+                .unwrap_or(now.as_millis())
         });
+        type PushKey<'k> = Box<dyn Fn(&mut SqlBuilder) + Send + Sync + 'k>;
+        let sort_key: Option<(task_filter::SortKeyType, PushKey<'_>)> = match (custom_sort, sla_now)
+        {
+            (Some(field_id), _) => {
+                let spec = custom_fields.get(&field_id);
+                let key_type = task_filter::custom_sort_key_type(spec);
+                let push_key: PushKey<'_> = Box::new(move |query: &mut SqlBuilder| {
+                    task_filter::push_custom_sort_key(query, field_id, spec, backend);
+                });
+                Some((key_type, push_key))
+            }
+            (None, Some(at)) => Some((
+                task_filter::SortKeyType::Integer,
+                Box::new(move |query: &mut SqlBuilder| sla::push_due_key(query, at)),
+            )),
+            (None, None) => None,
+        };
         let mut query = SqlBuilder::new(format!("SELECT {}", task_columns(backend, false, scope)));
         if let Some((_, push_key)) = &sort_key {
             query.push(", ");
@@ -2064,18 +2089,21 @@ impl TaskRepository {
         query
             .push(" AND tasks.deleted_at IS NULL AND projects.deleted_at IS NULL AND ")
             .push(scope.project("tasks.project_id"));
+        // Pages of the SLA sort filter at the time of the first page too, so `sla` conditions and the
+        // sort key agree across pages.
+        let filter_now = sla_now.map_or(now, TimestampMillis::from_millis);
         task_filter::push_filter(
             &mut query,
             &filter.tree,
             &task_filter::FilterContext {
                 scope,
                 actor_id,
-                now,
+                now: filter_now,
                 backend,
                 custom_fields: &custom_fields,
             },
         );
-        task_filter::push_show_completed(&mut query, filter.show_completed, now);
+        task_filter::push_show_completed(&mut query, filter.show_completed, filter_now);
         if let Some(parent_id) = filter.parent_task_id {
             query
                 .push(" AND tasks.parent_task_id = ")
@@ -2096,7 +2124,7 @@ impl TaskRepository {
             ("<", " DESC")
         };
         if let Some((key_type, push_key)) = &sort_key {
-            match custom_cursor(cursor, &fingerprint)? {
+            match keyed.map(|(value, id, _)| (value, id)) {
                 Some((Some(raw_value), id)) => {
                     // after a task with a value: a later value, the same value and a later id,
                     // or no value (those come last)
@@ -2179,10 +2207,14 @@ impl TaskRepository {
         for (task, _) in &mut tasks {
             task.field_values = values.remove(&task.id).unwrap_or_default();
         }
-        let page = finish_page(tasks, limit, &fingerprint, |(task, key)| match key {
-            Some(Some(value)) => vec!["1".to_owned(), value.clone(), task.id.to_string()],
-            Some(None) => vec!["0".to_owned(), String::new(), task.id.to_string()],
-            None => task_cursor_key(task, filter),
+        let page = finish_page(tasks, limit, &fingerprint, |(task, key)| {
+            let mut key = match key {
+                Some(Some(value)) => vec!["1".to_owned(), value.clone(), task.id.to_string()],
+                Some(None) => vec!["0".to_owned(), String::new(), task.id.to_string()],
+                None => return task_cursor_key(task, filter),
+            };
+            key.extend(sla_now.map(|at| at.to_string()));
+            key
         })?;
         Ok(Page {
             items: page.items.into_iter().map(|(task, _)| task).collect(),
@@ -4727,21 +4759,32 @@ fn cursor_i64_pair(value: Option<&str>, fingerprint: &str) -> Result<Option<(i64
         .transpose()
 }
 
-/// A custom-field sort cursor: the sort key (`None`: the task had no value) and the task id.
-fn custom_cursor(
-    value: Option<&str>,
-    fingerprint: &str,
-) -> Result<Option<(Option<String>, Id)>, TaskError> {
+/// A custom-field or SLA sort cursor: the sort key (`None`: the task had no value), the task id
+/// and, for the SLA sort, the time of the first page.
+type KeyedCursor = (Option<String>, Id, Option<i64>);
+
+fn keyed_cursor(value: Option<&str>, fingerprint: &str) -> Result<Option<KeyedCursor>, TaskError> {
     let Some(key) = validated_cursor(value, fingerprint)? else {
         return Ok(None);
     };
-    let [flag, value, raw_id] = key.as_slice() else {
-        return Err(TaskError::InvalidCursor);
+    let (flag, value, raw_id, pinned) = match key.as_slice() {
+        [flag, value, raw_id] => (flag, value, raw_id, None),
+        [flag, value, raw_id, pinned] => (
+            flag,
+            value,
+            raw_id,
+            Some(
+                pinned
+                    .parse::<i64>()
+                    .map_err(|_| TaskError::InvalidCursor)?,
+            ),
+        ),
+        _ => return Err(TaskError::InvalidCursor),
     };
     let id = raw_id.parse().map_err(|_| TaskError::InvalidCursor)?;
     match flag.as_str() {
-        "1" => Ok(Some((Some(value.clone()), id))),
-        "0" => Ok(Some((None, id))),
+        "1" => Ok(Some((Some(value.clone()), id, pinned))),
+        "0" => Ok(Some((None, id, pinned))),
         _ => Err(TaskError::InvalidCursor),
     }
 }
@@ -4830,7 +4873,7 @@ fn task_cursor_key(task: &TaskRecord, filter: &TaskFilter) -> Vec<String> {
             .unwrap_or(nulls_last_sentinel(&filter.order))
             .to_string(),
         // `tasks()` keys these pages by the database's sort key instead.
-        TaskSort::CustomField(_) => String::new(),
+        TaskSort::CustomField(_) | TaskSort::SlaDue => String::new(),
     };
     vec![primary, task.id.to_string()]
 }
@@ -4851,8 +4894,8 @@ fn task_sort_column(sort: &TaskSort, order: &SortOrder) -> &'static str {
         (TaskSort::DueDate, SortOrder::Desc) => "COALESCE(tasks.due_at, -9223372036854775807)",
         (TaskSort::Estimate, SortOrder::Asc) => "COALESCE(tasks.estimate, 9223372036854775807)",
         (TaskSort::Estimate, SortOrder::Desc) => "COALESCE(tasks.estimate, -9223372036854775807)",
-        // `tasks()` sorts these by `task_filter::push_custom_sort_key`.
-        (TaskSort::CustomField(_), _) => "tasks.position",
+        // `tasks()` sorts these by `task_filter::push_custom_sort_key` and `sla::push_due_key`.
+        (TaskSort::CustomField(_) | TaskSort::SlaDue, _) => "tasks.position",
     }
 }
 
@@ -4871,7 +4914,8 @@ fn push_cursor_value(
         | TaskSort::UpdatedAt
         | TaskSort::DueDate
         | TaskSort::Estimate
-        | TaskSort::CustomField(_) => {
+        | TaskSort::CustomField(_)
+        | TaskSort::SlaDue => {
             query.push_bind(value.parse::<i64>().map_err(|_| TaskError::InvalidCursor)?);
         }
     }

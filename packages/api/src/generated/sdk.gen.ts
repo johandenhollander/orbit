@@ -1555,7 +1555,7 @@ export const publicRestoreProject = <ThrowOnError extends boolean = false>(optio
 /**
  * The SLA policy of a project
  *
- * For each priority, the first-response and resolution targets in minutes. Tasks carry their timers in `sla`. An empty list means the project has no SLA.
+ * For each priority, the first-response and resolution targets in minutes and whether they count business hours, and the project's business-hours calendar. Tasks carry their timers in `sla`. An empty list means the project has no SLA.
  */
 export const publicGetProjectSla = <ThrowOnError extends boolean = false>(options: Options<PublicGetProjectSlaData, ThrowOnError>): RequestResult<PublicGetProjectSlaResponses, PublicGetProjectSlaErrors, ThrowOnError> => (options.client ?? client).get<PublicGetProjectSlaResponses, PublicGetProjectSlaErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -1566,7 +1566,7 @@ export const publicGetProjectSla = <ThrowOnError extends boolean = false>(option
 /**
  * Replace the SLA policy of a project
  *
- * An empty `targets` list removes the policy. New targets apply to tasks created afterwards, and to an open task at its next priority change or project move. The token's creator must be allowed to manage the project.
+ * An empty `targets` list removes the policy; a `null` (or absent) `calendar` removes the business hours, and a target with `business_hours` needs one. New targets and a new calendar apply to tasks created afterwards, and to an open task at its next priority change or project move; existing due times do not move. The token's creator must be allowed to manage the project.
  */
 export const publicSetProjectSla = <ThrowOnError extends boolean = false>(options: Options<PublicSetProjectSlaData, ThrowOnError>): RequestResult<PublicSetProjectSlaResponses, PublicSetProjectSlaErrors, ThrowOnError> => (options.client ?? client).put<PublicSetProjectSlaResponses, PublicSetProjectSlaErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -8827,8 +8827,8 @@ export const getProjectSla = <ThrowOnError extends boolean = false>(options: Opt
 });
 
 /**
- * Replaces the project's SLA policy; an empty `targets` list removes it. Needs the right to
- * manage the project.
+ * Replaces the project's SLA policy and business-hours calendar; an empty `targets` list
+ * removes the policy, a `null` calendar the calendar. Needs the right to manage the project.
  */
 export const setProjectSla = <ThrowOnError extends boolean = false>(options: Options<SetProjectSlaData, ThrowOnError>): RequestResult<SetProjectSlaResponses, SetProjectSlaErrors, ThrowOnError> => (options.client ?? client).put<SetProjectSlaResponses, SetProjectSlaErrors, ThrowOnError>({
     security: [{

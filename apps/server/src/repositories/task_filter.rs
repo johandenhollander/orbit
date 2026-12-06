@@ -14,6 +14,7 @@ use utoipa::ToSchema;
 use super::project_access::ProjectScope;
 use super::sub_issues;
 use super::tasks::TaskFieldKind;
+use super::tasks::sla;
 
 /// Groups may nest this many levels below the root group (the root is level 0).
 pub const MAX_NESTING: usize = 3;
@@ -133,6 +134,10 @@ pub enum FilterField {
     /// stored value counts, also when the task's project does not show the field. A deleted
     /// field has no values.
     CustomField,
+    /// The task's SLA state at the time of the request, one per task, worst first: `breached`,
+    /// `at_risk`, `paused`, `running`, `met`, `met_late` (every timer met, at least one late) or
+    /// `none` (no timers). `is` matches any of the values, `is_not` none of them.
+    Sla,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, ToSchema)]
@@ -241,6 +246,9 @@ pub enum OrderBy {
     /// The value of the task field `order_field_id`; tasks without a value last in both
     /// directions. Select options sort in the field's option order; checkboxes unchecked first.
     CustomField,
+    /// The earliest due time of the task's open SLA timers (a paused task's extended by the
+    /// running pause); tasks without an open timer last in both directions.
+    SlaDue,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, ToSchema)]
@@ -567,7 +575,8 @@ fn allowed_operators(field: FilterField) -> &'static [FilterOperator] {
         | FilterField::Creator
         | FilterField::Priority
         | FilterField::Project
-        | FilterField::Parent => &[O::Is, O::IsNot],
+        | FilterField::Parent
+        | FilterField::Sla => &[O::Is, O::IsNot],
         FilterField::Assignee | FilterField::Milestone | FilterField::Cycle => {
             &[O::Is, O::IsNot, O::IsEmpty, O::IsNotEmpty]
         }
@@ -875,6 +884,7 @@ fn validate_values(field: FilterField, value: &Value, path: &str) -> Result<(), 
             | FilterField::CustomField => false,
             FilterField::Parent => text == "none" || is_id(text),
             FilterField::SubIssues => matches!(text, "has" | "none"),
+            FilterField::Sla => sla::TASK_STATES.contains(&text),
         };
         if !valid {
             return Err(invalid(item_path, "is not a valid value for this field"));
@@ -1346,6 +1356,9 @@ fn push_condition(query: &mut SqlBuilder, condition: &Condition, ctx: &FilterCon
             query.push("tasks.estimate IS NOT NULL");
         }
         (F::CustomField, _) => push_custom(query, condition, ctx),
+        (F::Sla, O::Is | O::IsNot) => {
+            push_sla(query, values(value, ctx, false), negated, ctx.now);
+        }
         _ => {
             query.push("0 = 1");
         }
@@ -1422,6 +1435,17 @@ fn push_column_in(
         query.push(column).push(" IN ");
         push_list(query, values);
     }
+}
+
+/// `sla is [states…]`: the task's state ([`sla::push_task_state`], never NULL) in the list.
+fn push_sla(query: &mut SqlBuilder, values: Vec<String>, negated: bool, now: TimestampMillis) {
+    if values.is_empty() {
+        query.push(if negated { "1 = 1" } else { "0 = 1" });
+        return;
+    }
+    sla::push_task_state(query, now.as_millis());
+    query.push(if negated { " NOT IN " } else { " IN " });
+    push_list(query, values);
 }
 
 /// `parent is [ids…, "none"]`, matched against the visible parent (the `parent` field): a task
@@ -2709,6 +2733,39 @@ mod custom_field_tests {
         assert_eq!(
             error(json!({ "custom_fields": ["x"] })),
             "display.custom_fields"
+        );
+    }
+
+    #[test]
+    fn views_filter_and_sort_by_sla() {
+        let mut state = display(json!({ "order_by": "sla_due", "order_direction": "asc" }));
+        state["filter"]["children"] = json!([
+            { "field": "sla", "operator": "is", "value": ["breached", "at_risk"] },
+            { "field": "sla", "operator": "is_not", "value": ["none", "met", "met_late", "paused", "running"] },
+        ]);
+        let parsed = parse_view_state_value(&state).unwrap();
+        assert_eq!(parsed.display.order_by, OrderBy::SlaDue);
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), state);
+        let error = |condition: Value| {
+            parse_filter(&json!({ "op": "and", "children": [condition] }))
+                .unwrap_err()
+                .path
+        };
+        assert_eq!(
+            error(json!({ "field": "sla", "operator": "is", "value": ["late"] })),
+            "filter.children[0].value[0]"
+        );
+        assert_eq!(
+            error(json!({ "field": "sla", "operator": "is", "value": [] })),
+            "filter.children[0].value"
+        );
+        assert_eq!(
+            error(json!({ "field": "sla", "operator": "is_empty" })),
+            "filter.children[0].operator"
+        );
+        assert_eq!(
+            error(json!({ "field": "sla", "operator": "includes_any", "value": ["met"] })),
+            "filter.children[0].operator"
         );
     }
 

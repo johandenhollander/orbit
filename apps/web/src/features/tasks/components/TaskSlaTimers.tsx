@@ -1,7 +1,7 @@
-import { Timer } from 'reicon-react'
+import { Briefcase, Timer } from 'reicon-react'
 import { cn } from 'cn'
 import type { TaskSla } from '@orbit/api/generated/types.gen'
-import { formatSlaMinutes, SLA_TIMER_LABELS, slaTimers, slaTone } from '@orbit/api/sla'
+import { formatSlaMinutes, SLA_BUSINESS_HOURS_NOTE, SLA_TIMER_LABELS, slaTimers, slaTone } from '@orbit/api/sla'
 import { Tip } from '@/components/common/Tip'
 import { fullDate, timeOfDay } from '@/lib/format'
 import { useMinute } from '@/lib/useMinute'
@@ -12,7 +12,8 @@ const when = (iso: string) => `${fullDate(iso)}, ${timeOfDay(iso)}`
 
 /**
  * The task's SLA timers in the properties sidebar: one line per timer with its countdown or outcome; the tooltip gives
- * the target, the due time and when it was met. Nothing for a task without timers. Refreshes each minute.
+ * the target, the due time, when it turns at risk and when it was met. A timer that counts business hours has a
+ * briefcase mark. Nothing for a task without timers. Refreshes each minute.
  */
 export function TaskSlaTimers({ sla }: { sla: TaskSla | null | undefined }) {
   return sla && (sla.first_response || sla.resolution) ? <SlaTimerLines sla={sla} /> : null
@@ -28,7 +29,8 @@ function SlaTimerLines({ sla }: { sla: TaskSla }) {
           const timer = summary.kind === 'first_response' ? sla.first_response : sla.resolution
           if (!timer) return null
           const detail = [
-            `Target ${formatSlaMinutes(timer.target_minutes)}`,
+            `Target ${formatSlaMinutes(timer.target_minutes)}${timer.business_hours ? ' of business hours' : ''}`,
+            !timer.met_at && summary.state !== 'breached' && timer.warn_at ? `At risk from ${when(timer.warn_at)}` : null,
             `Due ${when(timer.due_at)}`,
             timer.met_at ? `Met ${when(timer.met_at)}` : null,
             summary.state === 'paused' ? 'Paused while the task is in a status that pauses the SLA' : null,
@@ -42,6 +44,13 @@ function SlaTimerLines({ sla }: { sla: TaskSla }) {
                   {summary.label}
                 </span>
               </Tip>
+              {timer.business_hours ? (
+                <Tip label={SLA_BUSINESS_HOURS_NOTE}>
+                  <span tabIndex={0} data-business-hours="" aria-label={SLA_BUSINESS_HOURS_NOTE} className="inline-flex rounded-sm text-muted-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
+                    <Briefcase className="size-3.5" aria-hidden="true" />
+                  </span>
+                </Tip>
+              ) : null}
             </li>
           )
         })}

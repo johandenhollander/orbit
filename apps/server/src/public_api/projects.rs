@@ -682,7 +682,7 @@ pub(super) async fn reorder_statuses(
     operation_id = "public_get_project_sla",
     tag = "public-api",
     summary = "The SLA policy of a project",
-    description = "For each priority, the first-response and resolution targets in minutes. Tasks carry their timers in `sla`. An empty list means the project has no SLA.",
+    description = "For each priority, the first-response and resolution targets in minutes and whether they count business hours, and the project's business-hours calendar. Tasks carry their timers in `sla`. An empty list means the project has no SLA.",
     params(("workspace_id" = String, Path, description = "The token's workspace, from `GET /me`."), ("project_id" = String, Path)),
     responses((status = 200, description = "The policy", body = ProjectSla)),
     security(("bearerAuth" = []))
@@ -710,7 +710,7 @@ pub(super) async fn project_sla(
     operation_id = "public_set_project_sla",
     tag = "public-api",
     summary = "Replace the SLA policy of a project",
-    description = "An empty `targets` list removes the policy. New targets apply to tasks created afterwards, and to an open task at its next priority change or project move. The token's creator must be allowed to manage the project.",
+    description = "An empty `targets` list removes the policy; a `null` (or absent) `calendar` removes the business hours, and a target with `business_hours` needs one. New targets and a new calendar apply to tasks created afterwards, and to an open task at its next priority change or project move; existing due times do not move. The token's creator must be allowed to manage the project.",
     params(("workspace_id" = String, Path, description = "The token's workspace, from `GET /me`."), ("project_id" = String, Path)),
     request_body = ProjectSla,
     responses((status = 200, description = "The new policy", body = ProjectSla)),
@@ -729,7 +729,7 @@ pub(super) async fn set_project_sla(
             .api
             .authorize(&ctx.principal, ApiTokenScope::TasksWrite, &ctx.request_id)
             .await?;
-        api.set_project_sla(project, body.targets).await
+        api.set_project_sla(project, body).await
     }
     .await;
     ctx.reply(StatusCode::OK, result)

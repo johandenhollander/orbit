@@ -8,7 +8,19 @@ CREATE TABLE project_sla_targets (
     priority TEXT NOT NULL CHECK (priority IN ('urgent', 'high', 'medium', 'low')),
     first_response_minutes INTEGER CHECK (first_response_minutes > 0),
     resolution_minutes INTEGER CHECK (resolution_minutes > 0),
+    -- 1: the priority's timers count only the open hours of the project's calendar.
+    business_hours INTEGER NOT NULL DEFAULT 0 CHECK (business_hours IN (0, 1)),
     PRIMARY KEY (project_id, priority)
+);
+
+-- A project's business hours: an IANA time zone, the weekly open intervals
+-- (`[{"day": 1, "start": "09:00", "end": "17:00"}]`, ISO weekdays) and the closed days (`["2026-12-25"]`), as JSON.
+CREATE TABLE project_sla_calendars (
+    project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    timezone TEXT NOT NULL,
+    schedule_json TEXT NOT NULL,
+    holidays_json TEXT NOT NULL
 );
 
 -- "Waiting on customer": while a task is in such a status, its open timers stand still.
@@ -24,12 +36,15 @@ CREATE TABLE task_sla_timers (
     met_at INTEGER,
     warned_at INTEGER,
     breached_at INTEGER,
+    -- 1: the timer counts business hours (copied from the target when it starts).
+    business_hours INTEGER NOT NULL DEFAULT 0 CHECK (business_hours IN (0, 1)),
+    -- When 80 % of the target has passed, in the timer's clock.
+    warn_at INTEGER NOT NULL,
     PRIMARY KEY (task_id, timer)
 );
--- The `sla.scan` job reads the open timers that can still breach, and those that can still warn
--- (80 % of the target: `due_at - target_minutes * 12000`).
+-- The `sla.scan` job reads the open timers that can still breach, and those that can still warn.
 CREATE INDEX task_sla_timers_open ON task_sla_timers (due_at) WHERE met_at IS NULL AND breached_at IS NULL;
-CREATE INDEX task_sla_timers_warn ON task_sla_timers ((due_at - target_minutes * 12000))
+CREATE INDEX task_sla_timers_warn ON task_sla_timers (warn_at)
     WHERE met_at IS NULL AND breached_at IS NULL AND warned_at IS NULL;
 
 -- A task's pause state: set while the task is in a pausing status, and the paused time so far.
@@ -37,7 +52,9 @@ CREATE TABLE task_sla_state (
     task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
     workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
     paused_at INTEGER,
-    paused_ms INTEGER NOT NULL DEFAULT 0
+    paused_ms INTEGER NOT NULL DEFAULT 0,
+    -- The paused time in business hours (the project's calendar at each resume).
+    paused_business_ms INTEGER NOT NULL DEFAULT 0
 );
 
 -- SLA notices in the inbox: `sla_warning` (80 % of a target passed) and `sla_breached`, with the timer they are

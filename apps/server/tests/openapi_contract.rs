@@ -1656,6 +1656,7 @@ fn every_public_api_route_is_documented() {
             "assignee_id",
             "sort",
             "order",
+            "sla",
             "label_id",
             "priority",
             "milestone_id",

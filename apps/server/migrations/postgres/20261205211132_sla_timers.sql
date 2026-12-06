@@ -5,7 +5,19 @@ CREATE TABLE project_sla_targets (
     priority TEXT NOT NULL CHECK (priority IN ('urgent', 'high', 'medium', 'low')),
     first_response_minutes BIGINT CHECK (first_response_minutes > 0),
     resolution_minutes BIGINT CHECK (resolution_minutes > 0),
+    -- 1: the priority's timers count only the open hours of the project's calendar.
+    business_hours BIGINT NOT NULL DEFAULT 0 CHECK (business_hours IN (0, 1)),
     PRIMARY KEY (project_id, priority)
+);
+
+-- A project's business hours: an IANA time zone, the weekly open intervals
+-- (`[{"day": 1, "start": "09:00", "end": "17:00"}]`, ISO weekdays) and the closed days (`["2026-12-25"]`), as JSON.
+CREATE TABLE project_sla_calendars (
+    project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    timezone TEXT NOT NULL,
+    schedule_json TEXT NOT NULL,
+    holidays_json TEXT NOT NULL
 );
 
 ALTER TABLE task_statuses ADD COLUMN pauses_sla BIGINT NOT NULL DEFAULT 0 CHECK (pauses_sla IN (0, 1));
@@ -19,19 +31,24 @@ CREATE TABLE task_sla_timers (
     met_at BIGINT,
     warned_at BIGINT,
     breached_at BIGINT,
+    -- 1: the timer counts business hours (copied from the target when it starts).
+    business_hours BIGINT NOT NULL DEFAULT 0 CHECK (business_hours IN (0, 1)),
+    -- When 80 % of the target has passed, in the timer's clock.
+    warn_at BIGINT NOT NULL,
     PRIMARY KEY (task_id, timer)
 );
--- The `sla.scan` job reads the open timers that can still breach, and those that can still warn
--- (80 % of the target: `due_at - target_minutes * 12000`).
+-- The `sla.scan` job reads the open timers that can still breach, and those that can still warn.
 CREATE INDEX task_sla_timers_open ON task_sla_timers (due_at) WHERE met_at IS NULL AND breached_at IS NULL;
-CREATE INDEX task_sla_timers_warn ON task_sla_timers ((due_at - target_minutes * 12000))
+CREATE INDEX task_sla_timers_warn ON task_sla_timers (warn_at)
     WHERE met_at IS NULL AND breached_at IS NULL AND warned_at IS NULL;
 
 CREATE TABLE task_sla_state (
     task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
     workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
     paused_at BIGINT,
-    paused_ms BIGINT NOT NULL DEFAULT 0
+    paused_ms BIGINT NOT NULL DEFAULT 0,
+    -- The paused time in business hours (the project's calendar at each resume).
+    paused_business_ms BIGINT NOT NULL DEFAULT 0
 );
 
 -- SLA notices.

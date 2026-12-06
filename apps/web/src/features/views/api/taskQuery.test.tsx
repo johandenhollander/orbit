@@ -42,6 +42,13 @@ test('a custom field ordering sends its field; other orderings never do', () => 
   expect(taskQueryBody(emptyFilter(), { ...DEFAULT_DISPLAY, order_by: 'priority', order_field_id: 'field-budget' })).not.toHaveProperty('order_field_id')
 })
 
+test('the SLA filter and the SLA due ordering travel in the query body as they are', () => {
+  const filter = { op: 'and' as const, children: [{ field: 'sla' as const, operator: 'is' as const, value: ['breached', 'at_risk'] }] }
+  expect(taskQueryBody(filter, { ...DEFAULT_DISPLAY, order_by: 'sla_due', order_direction: 'asc' })).toEqual({
+    filter, order_by: 'sla_due', order_direction: 'asc', show_completed: 'all',
+  })
+})
+
 test('hidden sub-issues travel in the query body', () => {
   expect(taskQueryBody(emptyFilter(), { ...DEFAULT_DISPLAY, sub_issues: 'hidden' }).sub_issues).toBe('hidden')
 })

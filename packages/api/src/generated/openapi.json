@@ -20763,7 +20763,7 @@
           "public-api"
         ],
         "summary": "The SLA policy of a project",
-        "description": "For each priority, the first-response and resolution targets in minutes. Tasks carry their timers in `sla`. An empty list means the project has no SLA.",
+        "description": "For each priority, the first-response and resolution targets in minutes and whether they count business hours, and the project's business-hours calendar. Tasks carry their timers in `sla`. An empty list means the project has no SLA.",
         "operationId": "public_get_project_sla",
         "parameters": [
           {
@@ -20906,7 +20906,7 @@
           "public-api"
         ],
         "summary": "Replace the SLA policy of a project",
-        "description": "An empty `targets` list removes the policy. New targets apply to tasks created afterwards, and to an open task at its next priority change or project move. The token's creator must be allowed to manage the project.",
+        "description": "An empty `targets` list removes the policy; a `null` (or absent) `calendar` removes the business hours, and a target with `business_hours` needs one. New targets and a new calendar apply to tasks created afterwards, and to an open task at its next priority change or project move; existing due times do not move. The token's creator must be allowed to manage the project.",
         "operationId": "public_set_project_sla",
         "parameters": [
           {
@@ -22602,7 +22602,7 @@
           {
             "name": "sort",
             "in": "query",
-            "description": "`created_at` (default), `updated_at`, `priority`, `due_date`, `title` or `estimate`\n(tasks without an estimate last).",
+            "description": "`created_at` (default), `updated_at`, `priority`, `due_date`, `title`, `estimate`\n(tasks without an estimate last) or `sla_due` (the earliest due time of the task's open SLA\ntimers, a paused task's extended by the running pause; tasks without an open timer last).",
             "required": false,
             "schema": {
               "type": "string"
@@ -22611,11 +22611,21 @@
           {
             "name": "order",
             "in": "query",
-            "description": "`desc` (default) or `asc`. With `sort=priority`, `desc` lists `urgent` first.",
+            "description": "`desc` (default) or `asc`. With `sort=priority`, `desc` lists `urgent` first; with\n`sort=sla_due`, `asc` lists the most urgent deadline first.",
             "required": false,
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "sla",
+            "in": "query",
+            "description": "Only tasks in one of these SLA states, separated by commas: `breached`, `at_risk`,\n`paused`, `running`, `met`, `met_late` (every timer met, at least one late) or `none` (no\ntimers). Each task has one state, the worst that applies, in this order.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "breached,at_risk"
           },
           {
             "name": "label_id",
@@ -95981,7 +95991,7 @@
         "tags": [
           "crate::task_routes"
         ],
-        "summary": "Replaces the project's SLA policy; an empty `targets` list removes it. Needs the right to\nmanage the project.",
+        "summary": "Replaces the project's SLA policy and business-hours calendar; an empty `targets` list\nremoves the policy, a `null` calendar the calendar. Needs the right to manage the project.",
         "operationId": "set_project_sla",
         "parameters": [
           {
@@ -114204,7 +114214,8 @@
           "milestone",
           "cycle",
           "estimate",
-          "custom_field"
+          "custom_field",
+          "sla"
         ]
       },
       "FilterGroup": {
@@ -124756,7 +124767,8 @@
           "title",
           "due_date",
           "estimate",
-          "custom_field"
+          "custom_field",
+          "sla_due"
         ]
       },
       "OrderDirection": {
@@ -127635,15 +127647,86 @@
         "type": "object",
         "description": "A project's SLA policy. An empty list means the project has no SLA.",
         "required": [
-          "targets"
+          "targets",
+          "calendar"
         ],
         "properties": {
+          "calendar": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ProjectSlaCalendar",
+                "description": "The business hours of targets with `business_hours`; `null` (or absent) for none."
+              }
+            ]
+          },
           "targets": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ProjectSlaTarget"
             },
             "description": "The priorities with a target, most urgent first. A priority without a target is left out."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ProjectSlaCalendar": {
+        "type": "object",
+        "description": "A project's business hours: when the timers of business-hours targets run.",
+        "required": [
+          "timezone",
+          "schedule"
+        ],
+        "properties": {
+          "holidays": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Closed days (`YYYY-MM-DD`, whole days in `timezone`), at most 400. The response sorts\nthem and drops duplicates."
+          },
+          "schedule": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectSlaInterval"
+            },
+            "description": "The open intervals of the week: at least one, at most 4 a day, without overlap. The\nresponse orders them by day and start."
+          },
+          "timezone": {
+            "type": "string",
+            "description": "An IANA time zone, such as `Europe/Amsterdam`.",
+            "example": "Europe/Amsterdam"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ProjectSlaInterval": {
+        "type": "object",
+        "description": "One open interval of a weekday, in the calendar's time zone.",
+        "required": [
+          "day",
+          "start",
+          "end"
+        ],
+        "properties": {
+          "day": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The ISO weekday: 1 is Monday, 7 is Sunday.",
+            "maximum": 7,
+            "minimum": 1
+          },
+          "end": {
+            "type": "string",
+            "description": "`HH:MM` after `start` on the same day; `24:00` is the end of the day.",
+            "example": "17:00"
+          },
+          "start": {
+            "type": "string",
+            "description": "`HH:MM`, `00:00` to `23:59`.",
+            "example": "09:00"
           }
         },
         "additionalProperties": false
@@ -127657,6 +127740,11 @@
           "resolution_minutes"
         ],
         "properties": {
+          "business_hours": {
+            "type": "boolean",
+            "description": "The priority's timers count only the open hours of `calendar`, which must then be set.\nDefault: false (24/7).",
+            "default": false
+          },
           "first_response_minutes": {
             "type": [
               "integer",
@@ -136370,6 +136458,8 @@
         "required": [
           "target_minutes",
           "due_at",
+          "business_hours",
+          "warn_at",
           "met_at",
           "breached_at",
           "state"
@@ -136383,10 +136473,14 @@
             "format": "date-time",
             "description": "When the deadline passed without the target being met; it stays, also after a reopen or\na priority change."
           },
+          "business_hours": {
+            "type": "boolean",
+            "description": "The timer counts only the open hours of the project's calendar (it took the flag of its\npriority's target when it started, or at its last priority change or move)."
+          },
           "due_at": {
             "type": "string",
             "format": "date-time",
-            "description": "The deadline: the creation time plus the target and the time spent in pausing statuses."
+            "description": "The deadline: the creation time plus the target and the time spent in pausing statuses,\ncounted in business hours when `business_hours` is true."
           },
           "met_at": {
             "type": [
@@ -136404,6 +136498,11 @@
             "type": "integer",
             "format": "int64",
             "description": "The target, in minutes."
+          },
+          "warn_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When 80 % of the target has passed (in business hours for a business-hours timer): the\ntimer is `at_risk` from then on."
           }
         }
       },

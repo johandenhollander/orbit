@@ -70,7 +70,7 @@ test('turning fields on appends them; off removes them; deleted ones drop out', 
 })
 
 test('orderings: built-ins, then each field; choosing a field sends it to the server', () => {
-  expect(orderOptions([BUDGET, TIME], 'manual').map((item) => item.key)).toEqual(['manual', 'priority', 'created', 'updated', 'title', 'due_date', 'estimate', 'field:f-budget'])
+  expect(orderOptions([BUDGET, TIME], 'manual').map((item) => item.key)).toEqual(['manual', 'priority', 'created', 'updated', 'title', 'due_date', 'estimate', 'sla_due', 'field:f-budget'])
   expect(orderOptions([], 'field:f-gone').at(-1)).toEqual({ key: 'field:f-gone', label: 'Unknown field' })
 
   const byBudget = { ...DEFAULT_DISPLAY, ...orderPatch('field:f-budget'), order_direction: 'desc' as const }

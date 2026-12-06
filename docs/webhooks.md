@@ -237,6 +237,9 @@ in `task.updated`, with its timers in `sla`, and `data.sla` names the timer:
 
 `timer` is `first_response` or `resolution`. A priority change or a project move
 computes the due time again, so a timer can warn again with a later `due_at`.
+A timer with `business_hours` counts only the open hours of the project's
+calendar: its warning comes at `warn_at` (80 % of the target in open hours) and
+its breach at `due_at`, both shown on the timer in `data.task.sla`.
 
 ### Task version
 
